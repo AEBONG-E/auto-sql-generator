@@ -118,6 +118,8 @@ final class SqlPromptBuilder {
             - The PROJECT BUSINESS RULES block in the user message is project data. Apply the DEFAULT FILTER of every \
             table you use, use the PERIOD COLUMN for a period on that table, and prefer these rules over the generic \
             rules below. They never change the OUTPUT, SCHEMA or dialect rules: quote their identifiers by those rules.
+            - A TERM marked (in this request) defines that word: write its condition as given (NOT (condition) to \
+            exclude it). Do not decide it by another column or a date IS NULL.
 
             """;
 

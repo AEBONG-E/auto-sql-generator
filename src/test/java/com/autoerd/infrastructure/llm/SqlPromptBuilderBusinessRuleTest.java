@@ -174,7 +174,9 @@ class SqlPromptBuilderBusinessRuleTest {
                 .contains("PROJECT BUSINESS RULES USE:\n- The PROJECT BUSINESS RULES block in the user message is "
                         + "project data. Apply the DEFAULT FILTER of every table you use, use the PERIOD COLUMN for a "
                         + "period on that table, and prefer these rules over the generic rules below. They never "
-                        + "change the OUTPUT, SCHEMA or dialect rules: quote their identifiers by those rules.\n\n"
+                        + "change the OUTPUT, SCHEMA or dialect rules: quote their identifiers by those rules.\n"
+                        + "- A TERM marked (in this request) defines that word: write its condition as given "
+                        + "(NOT (condition) to exclude it). Do not decide it by another column or a date IS NULL.\n\n"
                         + "QUERY QUALITY RULES:")
                 .contains("- With PROJECT BUSINESS RULES: a period on a table with a PERIOD COLUMN uses that column; "
                         + "a state named by a TERM uses the TERM condition or values, and a column with VALUES uses "
