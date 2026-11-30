@@ -7,7 +7,7 @@ import java.util.List;
  *
  * @param totalSections   파일의 규칙 절("## ") 수. 오류가 난 절도 센다
  * @param errors          행 순서. 최대 200건이고 넘으면 errorsTruncated 가 true 다
- * @param summary         처리별 건수. error 는 잘리기 전 전체 오류 건수다
+ * @param summary         처리별 건수. error 는 오류 건수 (200건으로 자르기 전 전체, 절 밖 오류 포함)다
  */
 public record BusinessRuleImportPreviewResponse(
         int totalSections,
@@ -22,6 +22,9 @@ public record BusinessRuleImportPreviewResponse(
         errors = List.copyOf(errors);
     }
 
+    /**
+     * @param error 오류 건수 (200건으로 자르기 전 전체). 절 밖 오류도 세므로 오류 절 수와 다를 수 있다
+     */
     public record Summary(int create, int skipSame, int conflict, int error) {
     }
 
