@@ -42,6 +42,8 @@ out/
 ### Markdown ###
 *.md
 !README.md
+# 업무 규칙 가져오기 양식 예시 (#36). 서버가 내려받기 응답으로 쓰는 리소스라 추적한다
+!src/main/resources/business-rules/import-template.md
 
 ### 요구사항 도출/분석 문서 (로컬 전용, 형상관리 제외) ###
 requirements-analysis/
