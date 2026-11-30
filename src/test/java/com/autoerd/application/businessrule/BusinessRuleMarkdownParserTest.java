@@ -480,6 +480,33 @@ class BusinessRuleMarkdownParserTest {
     }
 
     @Test
+    @DisplayName("공백으로 4000자를 넘긴 짧은 절 제목은 잘라 내지 않고 그대로 heading 으로 남긴다 (QA B1)")
+    void longHeadingPaddedWithSpaces() {
+        ParseResult result = parse(
+                "## 기본 조건: t" + " ".repeat(BusinessRuleMarkdownParser.MAX_LINE_LENGTH),
+                "- 조건: a = 1",
+                "## 기간 기준: shop_order",
+                "- 컬럼: ordered_at");
+
+        ImportError error = singleError(result);
+        assertThat(error.line()).isEqualTo(1);
+        assertThat(error.heading()).isEqualTo("기본 조건: t");
+        assertThat(error.message()).isEqualTo("한 줄은 4000자를 넘을 수 없습니다");
+        assertThat(result.rules()).extracting(ParsedRule::line).containsExactly(3);
+    }
+
+    @Test
+    @DisplayName("공백 제외 정확히 100자인 긴 절 제목은 '...' 을 붙이지 않는다 (QA B1 경계)")
+    void longHeadingExactlyEchoLength() {
+        String heading = "기본 조건: " + "t".repeat(100 - "기본 조건: ".length());
+        assertThat(heading).hasSize(100);
+
+        ImportError error = singleError(parse("## " + heading + " ".repeat(BusinessRuleMarkdownParser.MAX_LINE_LENGTH)));
+
+        assertThat(error.heading()).isEqualTo(heading);
+    }
+
+    @Test
     @DisplayName("알 수 없는 유형 절 안의 ### 와 4000자 초과 행도 오류를 내지 않는다 (QA R4)")
     void unknownTypeSkipsLevel3AndLongLines() {
         ParseResult result = parse(

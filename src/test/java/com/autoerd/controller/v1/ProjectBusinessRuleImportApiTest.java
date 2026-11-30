@@ -417,6 +417,20 @@ class ProjectBusinessRuleImportApiTest {
     }
 
     @Test
+    @DisplayName("공백으로 4000자를 넘긴 절 제목도 500 이 아니라 200 미리보기의 행 오류다 (QA B1)")
+    void preview_longHeadingPaddedWithSpaces() throws Exception {
+        preview(md("## 기본 조건: t" + " ".repeat(4000), "- 조건: a = 1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalSections").value(1))
+                .andExpect(jsonPath("$.errors[0].line").value(1))
+                .andExpect(jsonPath("$.errors[0].heading").value("기본 조건: t"))
+                .andExpect(jsonPath("$.errors[0].message").value("한 줄은 4000자를 넘을 수 없습니다"));
+        confirm(md("## 기본 조건: t" + " ".repeat(4000), "- 조건: a = 1"), null)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("오류 1건, 충돌 0건이 있어 등록하지 않았습니다"));
+    }
+
+    @Test
     @DisplayName("BOM 과 CRLF 가 있는 .markdown 파일도 행 번호를 맞춰 해석한다")
     void bomAndCrlf() throws Exception {
         byte[] bytes = ("﻿# 제목\r\n\r\n## 기간 기준: shop_order\r\n- 컬럼: ordered_at\r\n")
