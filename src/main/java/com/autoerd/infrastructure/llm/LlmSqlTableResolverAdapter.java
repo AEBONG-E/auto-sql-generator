@@ -45,14 +45,15 @@ public class LlmSqlTableResolverAdapter implements SqlTableResolverPort {
         String tableList = request.candidateTableNames().stream()
                 .map(name -> formatCandidate(name, request.candidateTableDescriptions().get(name)))
                 .collect(Collectors.joining("\n"));
+        // 업무 용어 힌트(이슈 #24)가 없으면 빈 문자열이라 기존 프롬프트와 같은 문자열이 된다.
         String userContent = """
                 Database tables:
                 %s
 
-                User query: "%s"
+                %sUser query: "%s"
 
                 Which table names are needed? Reply with names only, comma-separated. If none match: NONE
-                """.formatted(tableList, request.query());
+                """.formatted(tableList, formatTermHints(request.termHints()), request.query());
 
         try {
             String response = chatClient.prompt()
@@ -140,6 +141,16 @@ public class LlmSqlTableResolverAdapter implements SqlTableResolverPort {
         return oneLine.length() > MAX_LOG_MESSAGE_LENGTH
                 ? oneLine.substring(0, MAX_LOG_MESSAGE_LENGTH) + "..."
                 : oneLine;
+    }
+
+    /** 예: Business terms in this query:\n- "취소 주문" -> shop_order\n\n (비어 있으면 빈 문자열) */
+    private static String formatTermHints(List<SqlTableResolutionRequest.TermHint> hints) {
+        if (hints.isEmpty()) {
+            return "";
+        }
+        return hints.stream()
+                .map(h -> "- \"" + h.term() + "\" -> " + h.tableName())
+                .collect(Collectors.joining("\n", "Business terms in this query:\n", "\n\n"));
     }
 
     // 레거시 OllamaSqlService.resolveRelevantTables 와 같은 "name [description]" 형식

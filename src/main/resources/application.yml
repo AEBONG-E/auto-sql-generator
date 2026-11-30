@@ -71,6 +71,11 @@ app:
       # synonyms:
       #   출고: "release dispatch"
       #   반품: "return refund"
+    # 프로젝트 업무 규칙(이슈 #24)을 Step2 에 넣을 때의 문자 상한. 우선순위(질의 매칭 TERM -> DEFAULT FILTER
+    # -> PERIOD COLUMN -> 매칭 안 된 TERM -> VALUES -> JOIN) 순으로 담고 넘치는 규칙은 뺀다.
+    # 규칙 1건 길이 = 내용 필드 길이 합 + 20 (렌더링 접두어 근사치).
+    business-rules:
+      max-chars: 2000
   # 프로젝트 업무 규칙 (이슈 #24). 프로젝트당 등록 상한 (삭제되지 않은 규칙 기준, 비활성 포함).
   business-rules:
     max-per-project: 500

@@ -1,5 +1,8 @@
 package com.autoerd.application.sql.service;
 
+import com.autoerd.application.businessrule.BusinessRuleInjection;
+import com.autoerd.application.businessrule.BusinessRulePlan;
+import com.autoerd.application.businessrule.BusinessRuleService;
 import com.autoerd.application.sql.usecase.GenerateProjectSqlCommand;
 import com.autoerd.application.sql.usecase.GenerateProjectSqlUseCase;
 import com.autoerd.domain.sql.model.SqlGenerationRequest;
@@ -17,6 +20,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -33,6 +37,7 @@ public class GenerateProjectSqlService implements GenerateProjectSqlUseCase {
     private final SqlTableResolverPort tableResolver;
     private final SqlGenerationPort sqlGenerationPort;
     private final TableCandidatePrefilter tableCandidatePrefilter;
+    private final BusinessRuleService businessRuleService;
 
     @Override
     public Flux<String> generateSql(GenerateProjectSqlCommand command) {
@@ -47,6 +52,10 @@ public class GenerateProjectSqlService implements GenerateProjectSqlUseCase {
         List<TableSchema> candidateTables =
                 tableCandidatePrefilter.prefilter(command.query(), snapshot.tables(), snapshot.relations());
 
+        // 업무 규칙(이슈 #24): 질의에 등록 용어가 있으면 그 테이블을 후보에 다시 넣는다 (pre-filter 가 떨어뜨렸을 수 있음).
+        BusinessRulePlan rulePlan = businessRuleService.planForQuery(command.projectId(), command.query(), snapshot);
+        candidateTables = withForcedTables(candidateTables, snapshot.tables(), rulePlan.forcedTables());
+
         List<String> candidateNames = candidateTables.stream()
                 .map(TableSchema::getTableName)
                 .toList();
@@ -59,7 +68,7 @@ public class GenerateProjectSqlService implements GenerateProjectSqlUseCase {
         }
 
         SqlTableResolutionRequest resolutionReq = new SqlTableResolutionRequest(
-                command.projectId(), command.query(), candidateNames, candidateDescriptions);
+                command.projectId(), command.query(), candidateNames, candidateDescriptions, rulePlan.termHints());
         List<String> relevantNames;
         long step1Start = System.currentTimeMillis();
         try {
@@ -81,7 +90,18 @@ public class GenerateProjectSqlService implements GenerateProjectSqlUseCase {
         log.info("관련 테이블 [{}] 해결됨: projectId={}, step1ElapsedMs={}",
                 String.join(", ", relevantNames), command.projectId(), System.currentTimeMillis() - step1Start);
 
-        Set<String> relevantSet = new HashSet<>(relevantNames);
+        // 업무 규칙(이슈 #24): 용어 매칭 테이블과 JOIN_WITH(autoInclude) 1-hop 테이블을 결정적으로 더하고,
+        // 선택 테이블에 걸린 규칙만 Step2 에 넘긴다. 규칙이 없으면 relevantNames 그대로다.
+        BusinessRuleInjection injection = rulePlan.afterStep1(relevantNames);
+        if (rulePlan.hasRules()) {
+            log.info("업무 규칙 반영: projectId={}, selectedTables=[{}], forcedTables=[{}], autoIncludedTables=[{}], "
+                            + "injectedRules={}, skippedRules={}, truncatedRules={}",
+                    command.projectId(), String.join(", ", injection.selectedTables()),
+                    String.join(", ", injection.forcedTables()), String.join(", ", injection.autoIncludedTables()),
+                    injection.promptRules().size(), injection.skippedRuleCount(), injection.truncatedRuleCount());
+        }
+
+        Set<String> relevantSet = new HashSet<>(injection.selectedTables());
         List<TableSchema> relevantTables = snapshot.tables().stream()
                 .filter(t -> relevantSet.contains(t.getTableName()))
                 .collect(Collectors.toList());
@@ -90,8 +110,33 @@ public class GenerateProjectSqlService implements GenerateProjectSqlUseCase {
                 .collect(Collectors.toList());
 
         SqlMetadataSnapshot filteredSnapshot = new SqlMetadataSnapshot(relevantTables, relevantRelations, snapshot.dialect());
-        SqlGenerationRequest genReq = new SqlGenerationRequest(command.projectId(), command.query(), filteredSnapshot);
+        SqlGenerationRequest genReq = new SqlGenerationRequest(
+                command.projectId(), command.query(), filteredSnapshot, injection.promptRules());
 
         return sqlGenerationPort.generate(genReq);
+    }
+
+    /** 강제 포함 테이블 중 후보에 없는 것을 스냅샷에서 찾아 뒤에 붙인다. 붙일 것이 없으면 원래 목록을 그대로 돌려준다. */
+    private static List<TableSchema> withForcedTables(List<TableSchema> candidates, List<TableSchema> allTables,
+                                                      List<String> forcedTables) {
+        if (forcedTables.isEmpty()) {
+            return candidates;
+        }
+        Set<String> present = new HashSet<>();
+        candidates.forEach(t -> present.add(t.getTableName()));
+        List<TableSchema> result = new ArrayList<>(candidates);
+        for (String forced : forcedTables) {
+            if (present.contains(forced)) {
+                continue;
+            }
+            allTables.stream()
+                    .filter(t -> forced.equals(t.getTableName()))
+                    .findFirst()
+                    .ifPresent(t -> {
+                        result.add(t);
+                        present.add(forced);
+                    });
+        }
+        return result;
     }
 }
