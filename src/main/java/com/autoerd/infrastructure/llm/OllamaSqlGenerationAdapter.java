@@ -36,7 +36,7 @@ public class OllamaSqlGenerationAdapter implements SqlGenerationPort {
         String ddl = ddlContextBuilder.build(tables, relations);
 
         SqlPromptBuilder.Result built = SqlPromptBuilder.build(new SqlPromptBuilder.Input(
-                tables, ddl, request.query(), request.metadataSnapshot().dialect()));
+                tables, ddl, request.query(), request.metadataSnapshot().dialect(), request.businessRules()));
         var prompt = new Prompt(List.of(new SystemMessage(built.systemPrompt()), new UserMessage(built.userMessage())));
 
         StringBuilder received = new StringBuilder();
