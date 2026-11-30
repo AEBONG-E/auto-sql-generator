@@ -123,3 +123,49 @@
     opacity: 0;
   }
 }
+
+/* 업무 규칙 미리보기 */
+.rule-preview {
+  margin: var(--space-3) var(--space-4) 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  flex-shrink: 0;
+  max-height: 220px;
+  display: flex;
+  flex-direction: column;
+}
+.rule-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.rule-preview-body {
+  padding: var(--space-2) var(--space-3);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-y: auto;
+  word-break: break-all;
+}
+.rule-preview-key {
+  display: inline-block;
+  min-width: 96px;
+  color: var(--text-muted);
+}
+.rule-preview-list {
+  margin: 2px 0 4px 18px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.rule-preview-warn {
+  color: var(--warning);
+}
+.rule-preview-note {
+  color: var(--text-muted);
+  font-size: 11px;
+}
