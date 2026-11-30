@@ -5,9 +5,11 @@ interface ModalProps {
   title: string
   onClose: () => void
   children: ReactNode
+  /** 대화상자 폭 등을 바꿀 때 쓰는 추가 class (선택) */
+  className?: string
 }
 
-export function Modal({ title, onClose, children }: ModalProps) {
+export function Modal({ title, onClose, children, className }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -44,7 +46,13 @@ export function Modal({ title, onClose, children }: ModalProps) {
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal-dialog" role="dialog" aria-modal="true" aria-label={title} ref={dialogRef}>
+      <div
+        className={className ? `modal-dialog ${className}` : 'modal-dialog'}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        ref={dialogRef}
+      >
         <div className="modal-title">{title}</div>
         {children}
       </div>
