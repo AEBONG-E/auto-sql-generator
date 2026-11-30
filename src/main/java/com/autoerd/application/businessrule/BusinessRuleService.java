@@ -89,12 +89,7 @@ public class BusinessRuleService {
             throw AppException.badRequest("업무 규칙은 프로젝트당 " + maxRulesPerProject + "개까지 등록할 수 있습니다");
         }
         MetadataNameIndex index = currentIndex(projectId);
-        ResolvedNames names = resolveNames(draft, index, null);
-
-        ProjectBusinessRuleEntity entity = ProjectBusinessRuleEntity.builder()
-                .projectId(projectId)
-                .build();
-        apply(entity, draft, names);
+        ProjectBusinessRuleEntity entity = buildNew(projectId, draft, index);
         ProjectBusinessRuleEntity saved = ruleRepository.save(entity);
         log.info("업무 규칙 등록: projectId={}, ruleId={}, ruleType={}", projectId, saved.getId(), saved.getRuleType());
         return toResponse(saved, index);
@@ -169,8 +164,29 @@ public class BusinessRuleService {
                 .orElseThrow(() -> new AppException("업무 규칙을 찾을 수 없습니다: " + ruleId, HttpStatus.NOT_FOUND));
     }
 
-    private MetadataNameIndex currentIndex(Long projectId) {
+    /**
+     * 검증을 마친 초안으로 저장 전 엔티티를 만든다. 테이블/컬럼 존재 검증과 값 목록 JSON 길이 검증을 포함한다.
+     * 저장하지 않는다. 등록(create)과 Markdown 가져오기(이슈 #36)가 함께 쓴다.
+     *
+     * @throws AppException 대상이 없거나 값 목록 JSON 이 너무 길면 400
+     */
+    ProjectBusinessRuleEntity buildNew(Long projectId, BusinessRuleDraft draft, MetadataNameIndex index) {
+        ResolvedNames names = resolveNames(draft, index, null);
+        ProjectBusinessRuleEntity entity = ProjectBusinessRuleEntity.builder()
+                .projectId(projectId)
+                .build();
+        apply(entity, draft, names);
+        return entity;
+    }
+
+    /** 프로젝트의 현재 활성 메타데이터 이름 색인. */
+    MetadataNameIndex currentIndex(Long projectId) {
         return MetadataNameIndex.of(metadataProvider.getCurrentSnapshot(projectId));
+    }
+
+    /** 프로젝트당 업무 규칙 상한 (app.business-rules.max-per-project). */
+    int maxRulesPerProject() {
+        return maxRulesPerProject;
     }
 
     private static boolean matchesTable(ProjectBusinessRuleEntity rule, String tableKey) {
