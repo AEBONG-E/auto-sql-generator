@@ -1,4 +1,10 @@
+import { useRef, useState } from 'react'
 import { useSqlGeneration } from '../../hooks/useSqlGeneration'
+import { useToast } from '../../hooks/useToast'
+import { ApiError } from '../../api/http'
+import { previewBusinessRules } from '../../api/businessRules'
+import type { BusinessRulePreview } from '../../types/api'
+import { RulePreview } from './RulePreview'
 import './sql-generator.css'
 
 interface SqlGeneratorProps {
@@ -9,7 +15,34 @@ interface SqlGeneratorProps {
 export function SqlGenerator({ projectId, hasSchema }: SqlGeneratorProps) {
   const { query, setQuery, output, stage, error, generate, abort, copy } = useSqlGeneration(projectId)
 
+  const { showToast } = useToast()
+  // 미리보기는 요청한 질문과 함께 둔다. 질문을 고치면 숨기고, 늦게 온 이전 질문의 응답은 버린다
+  const [preview, setPreview] = useState<{ query: string; result: BusinessRulePreview } | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const latestPreviewQueryRef = useRef<string | null>(null)
+  const visiblePreview = preview && preview.query === query.trim() ? preview.result : null
+
   const isBusy = stage !== 'idle'
+
+  const loadPreview = async () => {
+    const trimmed = query.trim()
+    if (!trimmed) {
+      showToast('질문을 입력해 주세요', 'error')
+      return
+    }
+    latestPreviewQueryRef.current = trimmed
+    setPreviewLoading(true)
+    try {
+      const result = await previewBusinessRules(projectId, trimmed)
+      if (latestPreviewQueryRef.current === trimmed) setPreview({ query: trimmed, result })
+    } catch (err) {
+      if (latestPreviewQueryRef.current === trimmed) {
+        showToast(err instanceof ApiError ? err.message : '적용될 규칙을 불러오지 못했습니다', 'error')
+      }
+    } finally {
+      if (latestPreviewQueryRef.current === trimmed) setPreviewLoading(false)
+    }
+  }
 
   return (
     <div className="sql-generator">
@@ -32,8 +65,18 @@ export function SqlGenerator({ projectId, hasSchema }: SqlGeneratorProps) {
               중단
             </button>
           )}
+          <button
+            className="btn btn-outline"
+            disabled={previewLoading || !hasSchema}
+            onClick={loadPreview}
+            title="LLM 을 호출하지 않고, 질문에 맞는 업무 규칙만 확인합니다"
+          >
+            {previewLoading ? '확인 중...' : '적용될 규칙 보기'}
+          </button>
         </div>
       </div>
+
+      {visiblePreview && <RulePreview preview={visiblePreview} onClose={() => setPreview(null)} />}
 
       <div className="sql-output-wrapper">
         <div className="sql-output-header">

@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import './tab-bar.css'
 
-export type WorkspaceTab = 'erd' | 'sql'
+export type WorkspaceTab = 'erd' | 'sql' | 'rules'
 
 interface TabBarProps {
   active: WorkspaceTab
@@ -11,6 +11,7 @@ interface TabBarProps {
 const TABS: { id: WorkspaceTab; label: string }[] = [
   { id: 'erd', label: '🗂 ERD 다이어그램' },
   { id: 'sql', label: '🤖 SQL 생성' },
+  { id: 'rules', label: '업무 규칙' },
 ]
 
 export function TabBar({ active, onChange }: TabBarProps) {

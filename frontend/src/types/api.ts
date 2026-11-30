@@ -77,3 +77,53 @@ export interface ApiErrorBody {
   error?: string
   message?: string
 }
+
+/** src/main/java/com/autoerd/domain/businessrule/model/BusinessRuleType.java */
+export type BusinessRuleType =
+  | 'TERM'
+  | 'TABLE_DEFAULT_FILTER'
+  | 'PERIOD_COLUMN'
+  | 'JOIN_WITH'
+  | 'COLUMN_VALUES'
+
+/** src/main/java/com/autoerd/domain/businessrule/model/BusinessRuleTargetStatus.java */
+export type BusinessRuleTargetStatus = 'OK' | 'TABLE_MISSING' | 'COLUMN_MISSING' | 'RELATED_TABLE_MISSING'
+
+/** src/main/java/com/autoerd/application/businessrule/BusinessRuleValueItem.java */
+export interface BusinessRuleValueItem {
+  code: string
+  label: string | null
+}
+
+/** src/main/java/com/autoerd/application/businessrule/BusinessRuleRequest.java (POST, PUT 공통) */
+export interface BusinessRuleRequest {
+  ruleType: BusinessRuleType
+  term: string | null
+  termAliases: string | null
+  tableName: string | null
+  columnName: string | null
+  relatedTableName: string | null
+  conditionText: string | null
+  valueItems: BusinessRuleValueItem[]
+  autoInclude: boolean
+  description: string | null
+  enabled: boolean
+}
+
+/** src/main/java/com/autoerd/application/businessrule/BusinessRuleResponse.java */
+export interface BusinessRule extends BusinessRuleRequest {
+  id: number
+  targetStatus: BusinessRuleTargetStatus
+  createdAt: string
+  updatedAt: string
+}
+
+/** src/main/java/com/autoerd/application/businessrule/BusinessRulePreviewResponse.java */
+export interface BusinessRulePreview {
+  matchedTerms: { ruleId: number; term: string; matchedText: string; tableName: string }[]
+  forcedTables: string[]
+  autoIncludedTables: string[]
+  selectedTables: string[]
+  rules: BusinessRule[]
+  skippedRuleCount: number
+}
