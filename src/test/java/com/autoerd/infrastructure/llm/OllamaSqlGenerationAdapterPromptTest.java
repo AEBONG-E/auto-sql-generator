@@ -61,6 +61,22 @@ class OllamaSqlGenerationAdapterPromptTest {
         assertThat(messages.get(1).getText()).contains("  - [member].[user] (회원)");
     }
 
+    @Test
+    @DisplayName("요청의 업무 규칙을 Step2 사용자 메시지 규칙 블록과 시스템 프롬프트 문구로 전달한다 (이슈 #24)")
+    void generate_passesBusinessRules() {
+        when(chatClient.prompt(any(Prompt.class)).stream().content()).thenReturn(Flux.just("SELECT 1;"));
+        SqlGenerationRequest withRules = new SqlGenerationRequest(7L, Step2PromptFixture.QUERY,
+                new SqlMetadataSnapshot(Step2PromptFixture.tables(), Step2PromptFixture.relations(), SqlDialect.MSSQL),
+                SqlPromptBuilderBusinessRuleTest.allRules());
+
+        adapter.generate(withRules).blockLast();
+
+        List<Message> messages = capturedPrompt().getInstructions();
+        assertThat(messages.get(0).getText()).contains("PROJECT BUSINESS RULES USE:");
+        assertThat(messages.get(1).getText())
+                .contains(SqlPromptBuilder.businessRulesBlock(SqlPromptBuilderBusinessRuleTest.allRules()));
+    }
+
     private Prompt capturedPrompt() {
         ArgumentCaptor<Prompt> captor = ArgumentCaptor.forClass(Prompt.class);
         verify(chatClient, atLeastOnce()).prompt(captor.capture());
