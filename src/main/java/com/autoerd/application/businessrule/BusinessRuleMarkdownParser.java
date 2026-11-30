@@ -200,7 +200,7 @@ public final class BusinessRuleMarkdownParser {
             sectionCount++;
             String headingText = line.substring(3).trim();
             if (line.length() > MAX_LINE_LENGTH) {
-                section = new Section(lineNo, headingText.substring(0, MAX_HEADING_ECHO) + ELLIPSIS);
+                section = new Section(lineNo, abbreviate(headingText));
                 headingError(lineTooLongMessage());
                 return;
             }
@@ -482,6 +482,11 @@ public final class BusinessRuleMarkdownParser {
             return value.substring(1, value.length() - 1).trim();
         }
         return value;
+    }
+
+    /** 앞 MAX_HEADING_ECHO 자만 남긴다. 그보다 길 때만 "..." 을 붙인다 (공백으로 긴 행이 된 짧은 제목 대비, QA B1). */
+    private static String abbreviate(String text) {
+        return text.length() <= MAX_HEADING_ECHO ? text : text.substring(0, MAX_HEADING_ECHO) + ELLIPSIS;
     }
 
     private static String emptyToNull(String value) {
