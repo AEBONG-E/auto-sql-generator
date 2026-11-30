@@ -163,6 +163,52 @@ class LlmSqlTableResolverAdapterTest {
                 .containsExactly("member.user");
     }
 
+    // --- 이슈 #24: 업무 용어 힌트 ---
+
+    @Test
+    @DisplayName("업무 용어 힌트가 없으면 Step1 사용자 메시지가 기존 문자열과 같다")
+    void resolve_withoutTermHints_userContentUnchanged() {
+        when(chatClient.prompt().messages(anyList()).call().content()).thenReturn("orders");
+
+        adapter.resolveRelevantTableNames(new SqlTableResolutionRequest(
+                1L, "주문 목록", List.of("orders", "members"), Map.of(), List.of()));
+
+        assertThat(captureUserContent()).isEqualTo("""
+                Database tables:
+                orders
+                members
+
+                User query: "주문 목록"
+
+                Which table names are needed? Reply with names only, comma-separated. If none match: NONE
+                """);
+    }
+
+    @Test
+    @DisplayName("업무 용어 힌트는 User query 앞에 'Business terms in this query:' 블록으로 들어간다")
+    void resolve_withTermHints_addsHintBlockBeforeQuery() {
+        when(chatClient.prompt().messages(anyList()).call().content()).thenReturn("shop_order");
+
+        adapter.resolveRelevantTableNames(new SqlTableResolutionRequest(
+                1L, "취소된 주문 목록", List.of("shop_order", "shop_member"), Map.of(),
+                List.of(new SqlTableResolutionRequest.TermHint("취소 주문", "shop_order"),
+                        new SqlTableResolutionRequest.TermHint("휴면 회원", "shop_member"))));
+
+        assertThat(captureUserContent()).isEqualTo("""
+                Database tables:
+                shop_order
+                shop_member
+
+                Business terms in this query:
+                - "취소 주문" -> shop_order
+                - "휴면 회원" -> shop_member
+
+                User query: "취소된 주문 목록"
+
+                Which table names are needed? Reply with names only, comma-separated. If none match: NONE
+                """);
+    }
+
     @SuppressWarnings("unchecked")
     private String captureUserContent() {
         ArgumentCaptor<List<Message>> captor = ArgumentCaptor.forClass(List.class);
