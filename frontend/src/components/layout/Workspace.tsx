@@ -7,6 +7,7 @@ import { TabBar, type WorkspaceTab } from './TabBar'
 import { FileUploader } from '../FileUploader/FileUploader'
 import { ErdViewer } from '../ErdViewer/ErdViewer'
 import { SqlGenerator } from '../SqlGenerator/SqlGenerator'
+import { BusinessRules } from '../BusinessRules/BusinessRules'
 import './workspace.css'
 
 interface WorkspaceProps {
@@ -67,16 +68,16 @@ export function Workspace({ project, onChangeDialect }: WorkspaceProps) {
           <>
             {erd && <ContextBar stats={erd.stats} fileCount={files.length} />}
             <TabBar active={tab} onChange={setTab} />
-            {tab === 'erd' ? (
+            {tab === 'erd' && (
               <ErdViewer
                 tables={tables}
                 relations={relations}
                 loading={erdLoading}
                 onUploadClick={() => setUploaderOpen(true)}
               />
-            ) : (
-              <SqlGenerator projectId={project.id} hasSchema={tables.length > 0} />
             )}
+            {tab === 'sql' && <SqlGenerator projectId={project.id} hasSchema={tables.length > 0} />}
+            {tab === 'rules' && <BusinessRules projectId={project.id} files={files} />}
           </>
         )}
 
