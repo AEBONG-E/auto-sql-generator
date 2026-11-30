@@ -2,6 +2,7 @@ package com.autoerd.application.businessrule;
 
 import com.autoerd.application.project.ProjectService;
 import com.autoerd.domain.businessrule.model.BusinessRuleType;
+import com.autoerd.domain.sql.model.SqlMetadataSnapshot;
 import com.autoerd.domain.sql.port.SqlMetadataProvider;
 import com.autoerd.exception.AppException;
 import com.autoerd.infrastructure.persistence.jpa.entity.ProjectBusinessRuleEntity;
@@ -38,17 +39,20 @@ public class BusinessRuleService {
     private final SqlMetadataProvider metadataProvider;
     private final ObjectMapper objectMapper;
     private final int maxRulesPerProject;
+    private final int maxPromptChars;
 
     public BusinessRuleService(ProjectBusinessRuleRepository ruleRepository,
                                ProjectService projectService,
                                SqlMetadataProvider metadataProvider,
                                ObjectMapper objectMapper,
-                               @Value("${app.business-rules.max-per-project:500}") int maxRulesPerProject) {
+                               @Value("${app.business-rules.max-per-project:500}") int maxRulesPerProject,
+                               @Value("${app.llm.business-rules.max-chars:2000}") int maxPromptChars) {
         this.ruleRepository = ruleRepository;
         this.projectService = projectService;
         this.metadataProvider = metadataProvider;
         this.objectMapper = objectMapper;
         this.maxRulesPerProject = maxRulesPerProject;
+        this.maxPromptChars = Math.max(0, maxPromptChars);
     }
 
     /**
@@ -139,10 +143,25 @@ public class BusinessRuleService {
                 .stream()
                 .map(r -> toResponse(r, index))
                 .toList();
-        BusinessRulePreviewResponse result = BusinessRuleSelector.select(rules, query, tables);
-        log.info("업무 규칙 미리보기: projectId={}, matchedTerms={}, injectedRules={}, skippedRules={}",
-                projectId, result.matchedTerms().size(), result.rules().size(), result.skippedRuleCount());
+        BusinessRulePreviewResponse result = BusinessRuleSelector.select(rules, query, tables, maxPromptChars);
+        log.info("업무 규칙 미리보기: projectId={}, matchedTerms={}, injectedRules={}, skippedRules={}, truncatedRules={}",
+                projectId, result.matchedTerms().size(), result.rules().size(), result.skippedRuleCount(),
+                result.truncatedRuleCount());
         return result;
+    }
+
+    /**
+     * SQL 생성 흐름용 (이슈 #24 W2). 프로젝트의 미삭제 규칙을 읽어 주어진 스냅샷 기준으로 대상 상태를 계산하고,
+     * preview 와 같은 선택 로직과 문자 상한을 쓰는 계획을 돌려준다. 프로젝트 존재 확인은 호출자 몫이다.
+     */
+    @Transactional(readOnly = true)
+    public BusinessRulePlan planForQuery(Long projectId, String query, SqlMetadataSnapshot snapshot) {
+        MetadataNameIndex index = MetadataNameIndex.of(snapshot);
+        List<BusinessRuleResponse> rules = ruleRepository.findAllByProjectIdAndIsDeletedFalseOrderByIdAsc(projectId)
+                .stream()
+                .map(r -> toResponse(r, index))
+                .toList();
+        return new BusinessRulePlan(rules, query, index, maxPromptChars);
     }
 
     private ProjectBusinessRuleEntity findRule(Long projectId, Long ruleId) {

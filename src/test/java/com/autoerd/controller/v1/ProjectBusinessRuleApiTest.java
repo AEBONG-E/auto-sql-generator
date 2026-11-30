@@ -381,7 +381,8 @@ class ProjectBusinessRuleApiTest {
                 .andExpect(jsonPath("$.selectedTables", hasSize(2)))
                 .andExpect(jsonPath("$.rules[*].id").value(org.hamcrest.Matchers.contains(
                         termId.intValue(), filterId.intValue(), joinId.intValue())))
-                .andExpect(jsonPath("$.skippedRuleCount").value(0));
+                .andExpect(jsonPath("$.skippedRuleCount").value(0))
+                .andExpect(jsonPath("$.truncatedRuleCount").value(0));
 
         // 질의에 용어가 없으면 tables 로 준 테이블 기준. 없는 이름은 무시하고 표기는 메타데이터 기준.
         mockMvc.perform(post(BASE + "/preview", projectId).contentType(MediaType.APPLICATION_JSON)

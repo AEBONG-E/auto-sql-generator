@@ -1,6 +1,10 @@
 package com.autoerd.application.sql.service;
 
+import com.autoerd.application.businessrule.BusinessRuleService;
+import com.autoerd.application.project.ProjectService;
 import com.autoerd.application.sql.usecase.GenerateProjectSqlCommand;
+import com.autoerd.infrastructure.persistence.jpa.repository.ProjectBusinessRuleRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.autoerd.domain.sql.model.SqlDialect;
 import com.autoerd.domain.sql.model.SqlGenerationRequest;
 import com.autoerd.domain.sql.model.SqlMetadataSnapshot;
@@ -38,8 +42,14 @@ class GenerateProjectSqlServiceTest {
     private final SqlTableResolverPort tableResolver = mock(SqlTableResolverPort.class);
     private final SqlGenerationPort sqlGenerationPort = mock(SqlGenerationPort.class);
     private final TableCandidatePrefilter prefilter = mock(TableCandidatePrefilter.class);
-    private final GenerateProjectSqlService service =
-            new GenerateProjectSqlService(metadataProvider, tableResolver, sqlGenerationPort, prefilter);
+    private final GenerateProjectSqlService service = new GenerateProjectSqlService(
+            metadataProvider, tableResolver, sqlGenerationPort, prefilter, noRules());
+
+    /** 업무 규칙이 0건인 BusinessRuleService (이슈 #24 이전 동작과 같아야 한다). */
+    static BusinessRuleService noRules() {
+        return new BusinessRuleService(mock(ProjectBusinessRuleRepository.class), mock(ProjectService.class),
+                mock(SqlMetadataProvider.class), new ObjectMapper(), 500, 2000);
+    }
 
     private final GenerateProjectSqlCommand command = new GenerateProjectSqlCommand(1L, "주문 목록");
 
@@ -87,8 +97,8 @@ class GenerateProjectSqlServiceTest {
         when(prefilter.prefilter(anyString(), anyList(), anyList())).thenReturn(tables);
         when(tableResolver.resolveRelevantTableNames(any())).thenReturn(List.of());
 
-        GenerateProjectSqlService service =
-                new GenerateProjectSqlService(metadataProvider, tableResolver, sqlGenerationPort, prefilter);
+        GenerateProjectSqlService service = new GenerateProjectSqlService(
+                metadataProvider, tableResolver, sqlGenerationPort, prefilter, noRules());
 
         service.generateSql(new GenerateProjectSqlCommand(1L, "주문 목록")).blockLast();
 

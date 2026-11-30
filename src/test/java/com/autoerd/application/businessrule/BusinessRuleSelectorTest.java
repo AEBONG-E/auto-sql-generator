@@ -10,7 +10,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 이슈 #24: preview 용 최소 선택 로직 (W2 에서 확장).
+ * 이슈 #24: 선택 로직 (W1 preview 최소 구현, W2 우선순위 정렬과 문자 상한 절단).
  */
 class BusinessRuleSelectorTest {
 
@@ -57,5 +57,73 @@ class BusinessRuleSelectorTest {
         // JOIN_WITH 는 related 가 선택되지 않았으므로 주입하지 않는다
         assertThat(result.rules()).isEmpty();
         assertThat(result.skippedRuleCount()).isEqualTo(1);
+    }
+
+    private static BusinessRuleResponse typed(long id, BusinessRuleType type, String term, String condition) {
+        return new BusinessRuleResponse(id, type, term, null, "shop_order", null,
+                type == BusinessRuleType.JOIN_WITH ? "shop_payment" : null, condition, List.of(), false, null,
+                true, BusinessRuleTargetStatus.OK, null, null);
+    }
+
+    @Test
+    @DisplayName("주입 규칙은 매칭 TERM -> DEFAULT FILTER -> PERIOD -> 미매칭 TERM -> VALUES -> JOIN 순, 같은 순위는 id 순이다")
+    void injected_sortedByPriority() {
+        List<BusinessRuleResponse> rules = List.of(
+                typed(1, BusinessRuleType.JOIN_WITH, null, null),
+                typed(2, BusinessRuleType.COLUMN_VALUES, null, null),
+                typed(3, BusinessRuleType.TERM, "결제대기 주문", "x"),
+                typed(4, BusinessRuleType.PERIOD_COLUMN, null, null),
+                typed(5, BusinessRuleType.TABLE_DEFAULT_FILTER, null, "x"),
+                typed(6, BusinessRuleType.TERM, "취소 주문", "x"),
+                typed(7, BusinessRuleType.TABLE_DEFAULT_FILTER, null, "y"));
+
+        BusinessRulePreviewResponse result = BusinessRuleSelector.select(
+                rules, "취소주문 목록", List.of("shop_order", "shop_payment"), 100_000);
+
+        assertThat(result.rules()).extracting(BusinessRuleResponse::id).containsExactly(6L, 5L, 7L, 4L, 3L, 2L, 1L);
+        assertThat(result.truncatedRuleCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("문자 상한을 넘는 규칙은 빼고 다음 우선순위 규칙을 계속 담으며, 뺀 건수를 센다")
+    void truncation_skipsOverflowingRulesAndCounts() {
+        String longCondition = "x".repeat(200);
+        List<BusinessRuleResponse> rules = List.of(
+                typed(1, BusinessRuleType.TERM, "취소 주문", longCondition),   // 20+5+10+200 = 235
+                typed(2, BusinessRuleType.TABLE_DEFAULT_FILTER, null, "a = 1"), // 20+10+5 = 35
+                typed(3, BusinessRuleType.PERIOD_COLUMN, null, null),            // 20+10 = 30
+                typed(4, BusinessRuleType.COLUMN_VALUES, null, null));           // 20+10 = 30
+
+        BusinessRulePreviewResponse result = BusinessRuleSelector.select(rules, "취소 주문", List.of("shop_order"), 70);
+
+        assertThat(result.rules()).extracting(BusinessRuleResponse::id).containsExactly(2L, 3L);
+        assertThat(result.truncatedRuleCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("규칙 길이는 내용 필드 길이 합 + 접두어 근사치 20 이다")
+    void contentLength_sumsFieldsAndOverhead() {
+        BusinessRuleResponse rule = new BusinessRuleResponse(1L, BusinessRuleType.COLUMN_VALUES, null, null,
+                "shop_order", "order_status", null, null,
+                List.of(new BusinessRuleValueItem("C1", "고객 취소"), new BusinessRuleValueItem("P1", null)),
+                false, "설명", true, BusinessRuleTargetStatus.OK, null, null);
+
+        assertThat(BusinessRuleSelector.contentLength(rule)).isEqualTo(20 + 10 + 12 + 2 + 5 + 2 + 2);
+    }
+
+    @Test
+    @DisplayName("용어/별칭 매칭은 공백 제거, 대소문자 무시 부분 문자열이며 용어 다음 별칭 순으로 본다")
+    void termMatching_ignoresWhitespaceAndCase() {
+        BusinessRuleResponse term = new BusinessRuleResponse(1L, BusinessRuleType.TERM, "VIP 회원", "우수 고객, 골드회원",
+                "shop_member", null, null, "grade = 'V'", List.of(), false, null, true,
+                BusinessRuleTargetStatus.OK, null, null);
+
+        assertThat(BusinessRuleSelector.select(List.of(term), "vip회원 목록", List.of()).matchedTerms())
+                .extracting(BusinessRulePreviewResponse.TermMatch::matchedText).containsExactly("VIP 회원");
+        assertThat(BusinessRuleSelector.select(List.of(term), "골드 회원 수", List.of()).matchedTerms())
+                .extracting(BusinessRulePreviewResponse.TermMatch::matchedText).containsExactly("골드회원");
+        BusinessRulePreviewResponse none = BusinessRuleSelector.select(List.of(term), "회원 수", List.of());
+        assertThat(none.matchedTerms()).isEmpty();
+        assertThat(none.forcedTables()).isEmpty();
     }
 }
