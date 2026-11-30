@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useSqlGeneration } from '../../hooks/useSqlGeneration'
 import { useToast } from '../../hooks/useToast'
 import { ApiError } from '../../api/http'
@@ -16,8 +16,11 @@ export function SqlGenerator({ projectId, hasSchema }: SqlGeneratorProps) {
   const { query, setQuery, output, stage, error, generate, abort, copy } = useSqlGeneration(projectId)
 
   const { showToast } = useToast()
-  const [preview, setPreview] = useState<BusinessRulePreview | null>(null)
+  // 미리보기는 요청한 질문과 함께 둔다. 질문을 고치면 숨기고, 늦게 온 이전 질문의 응답은 버린다
+  const [preview, setPreview] = useState<{ query: string; result: BusinessRulePreview } | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
+  const latestPreviewQueryRef = useRef<string | null>(null)
+  const visiblePreview = preview && preview.query === query.trim() ? preview.result : null
 
   const isBusy = stage !== 'idle'
 
@@ -27,13 +30,17 @@ export function SqlGenerator({ projectId, hasSchema }: SqlGeneratorProps) {
       showToast('질문을 입력해 주세요', 'error')
       return
     }
+    latestPreviewQueryRef.current = trimmed
     setPreviewLoading(true)
     try {
-      setPreview(await previewBusinessRules(projectId, trimmed))
+      const result = await previewBusinessRules(projectId, trimmed)
+      if (latestPreviewQueryRef.current === trimmed) setPreview({ query: trimmed, result })
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : '적용될 규칙을 불러오지 못했습니다', 'error')
+      if (latestPreviewQueryRef.current === trimmed) {
+        showToast(err instanceof ApiError ? err.message : '적용될 규칙을 불러오지 못했습니다', 'error')
+      }
     } finally {
-      setPreviewLoading(false)
+      if (latestPreviewQueryRef.current === trimmed) setPreviewLoading(false)
     }
   }
 
@@ -69,7 +76,7 @@ export function SqlGenerator({ projectId, hasSchema }: SqlGeneratorProps) {
         </div>
       </div>
 
-      {preview && <RulePreview preview={preview} onClose={() => setPreview(null)} />}
+      {visiblePreview && <RulePreview preview={visiblePreview} onClose={() => setPreview(null)} />}
 
       <div className="sql-output-wrapper">
         <div className="sql-output-header">
