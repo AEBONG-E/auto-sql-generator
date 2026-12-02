@@ -127,3 +127,51 @@ export interface BusinessRulePreview {
   rules: BusinessRule[]
   skippedRuleCount: number
 }
+
+/** src/main/java/com/autoerd/application/businessrule/BusinessRuleImportAction.java */
+export type BusinessRuleImportAction = 'CREATE' | 'SKIP_SAME' | 'CONFLICT'
+
+/** src/main/java/com/autoerd/application/businessrule/BusinessRuleImportItem.java */
+export interface BusinessRuleImportItem {
+  line: number
+  heading: string
+  action: BusinessRuleImportAction
+  /** SKIP_SAME, CONFLICT 이면 기존 규칙 ID. CREATE 이면 null */
+  existingRuleId: number | null
+  rule: BusinessRuleRequest
+}
+
+/**
+ * src/main/java/com/autoerd/application/businessrule/BusinessRuleImportError.java
+ * heading 은 첫 절 이전이면 null 이고, 100자를 넘으면 잘려 '...' 로 끝난다. 같은 heading 이 여러 절에 있을 수 있다.
+ * key 는 제목에서 온 값, 값 목록 코드 행, 절 전체 오류면 null 이다.
+ */
+export interface BusinessRuleImportError {
+  line: number
+  heading: string | null
+  key: string | null
+  message: string
+}
+
+/** src/main/java/com/autoerd/application/businessrule/BusinessRuleImportPreviewResponse.java */
+export interface BusinessRuleImportPreview {
+  /** 파일의 규칙 절 수. 오류가 난 절도 센다 */
+  totalSections: number
+  items: BusinessRuleImportItem[]
+  /** 행 순서, 최대 200건 */
+  errors: BusinessRuleImportError[]
+  errorsTruncated: boolean
+  /** error 는 오류 건수(절 수가 아님, 200건으로 자르기 전 전체, 절 밖 오류 포함) */
+  summary: { create: number; skipSame: number; conflict: number; error: number }
+  limit: { current: number; max: number; afterImport: number; exceeded: boolean }
+}
+
+/** src/main/java/com/autoerd/application/businessrule/BusinessRuleImportResultResponse.java */
+export interface BusinessRuleImportResult {
+  created: number
+  skippedSame: number
+  conflict: number
+  error: number
+  createdRuleIds: number[]
+  errors: BusinessRuleImportError[]
+}
