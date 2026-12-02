@@ -159,8 +159,9 @@ class BusinessRuleMarkdownParserTest {
                 "dbo.shop_order", "order_status", null, null,
                 List.of(new BusinessRuleValueItem("C1", "고객 취소"), new BusinessRuleValueItem("C9", null)),
                 null, "주문 상태 코드", false));
-        assertThat(rule.fieldLines().get("valueItems[0]")).isEqualTo(new FieldLine(2, "C1"));
-        assertThat(rule.fieldLines().get("valueItems[1]")).isEqualTo(new FieldLine(3, "C9"));
+        // 값 목록 코드 행에는 양식 키가 없으므로 key 는 null 이다 (QA N1)
+        assertThat(rule.fieldLines().get("valueItems[0]")).isEqualTo(new FieldLine(2, null));
+        assertThat(rule.fieldLines().get("valueItems[1]")).isEqualTo(new FieldLine(3, null));
         assertThat(rule.fieldLines().get("description")).isEqualTo(new FieldLine(4, "설명"));
     }
 
@@ -313,6 +314,7 @@ class BusinessRuleMarkdownParserTest {
         assertThat(error.line()).isEqualTo(3);
         assertThat(error.key()).isEqualTo("컬럼");
         assertThat(error.heading()).isEqualTo("기본 조건: shop_order");
+        assertThat(error.message()).isEqualTo("이 유형에서 쓸 수 없는 키입니다: 컬럼");
         assertThat(result.rules()).isEmpty();
     }
 
@@ -324,22 +326,200 @@ class BusinessRuleMarkdownParserTest {
         ImportError error = singleError(result);
         assertThat(error.line()).isEqualTo(3);
         assertThat(error.key()).isEqualTo("조건");
+        assertThat(error.message()).isEqualTo("같은 키가 이미 있습니다: 조건 (2행)");
         assertThat(result.rules()).isEmpty();
     }
 
     @Test
     @DisplayName("절 안 일반 문장, 들여쓴 하위 목록, ### 제목은 그 행 오류")
     void unsupportedLinesInSection() {
+        ImportError plain = singleError(parse("## 기본 조건: shop_order", "- 조건: a = 1", "목록 기호를 빠뜨린 문장"));
+        assertThat(plain.line()).isEqualTo(3);
+        assertThat(plain.heading()).isEqualTo("기본 조건: shop_order");
+        assertThat(plain.message()).isEqualTo("목록(- 키: 값) 형식이 아닙니다");
+
+        ImportError indented = singleError(parse("## 기본 조건: shop_order", "- 조건: a = 1", "  - 설명: 하위"));
+        assertThat(indented.line()).isEqualTo(3);
+        assertThat(indented.message()).isEqualTo("들여쓴 행(하위 목록, 여러 줄 값)은 지원하지 않습니다");
+
+        ParseResult level3 = parse("## 기본 조건: shop_order", "- 조건: a = 1", "### 하위 제목");
+        assertThat(singleError(level3).line()).isEqualTo(3);
+        assertThat(singleError(level3).message()).isEqualTo("### 이하 제목은 지원하지 않습니다");
+        assertThat(level3.rules()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("절 하나에 오류가 여러 개면 처음 하나만 남긴다 (QA R1, 설계 3.4)")
+    void firstErrorPerSection() {
         ParseResult result = parse(
                 "## 기본 조건: shop_order",
                 "- 조건: a = 1",
                 "목록 기호를 빠뜨린 문장",
                 "  - 설명: 들여쓴 하위 목록",
-                "### 하위 제목");
+                "### 하위 제목",
+                "- 컬럼: x");
 
-        assertThat(result.errors()).extracting(ImportError::line).containsExactly(3, 4, 5);
-        assertThat(result.errors()).allSatisfy(e -> assertThat(e.heading()).isEqualTo("기본 조건: shop_order"));
+        ImportError error = singleError(result);
+        assertThat(error.line()).isEqualTo(3);
+        assertThat(result.sectionCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("같은 제목 절이 반복되어도 절마다 첫 오류 하나씩 남기고 절 수를 센다 (QA R1)")
+    void repeatedHeadingSections() {
+        ParseResult result = parse(
+                "## 기본 조건: shop_order",
+                "- 컬럼: a",
+                "## 기본 조건: shop_order",
+                "- 컬럼: b",
+                "- 별칭: c",
+                "## 기본 조건: shop_order",
+                "- 조건: deleted_yn = 'N'");
+
+        assertThat(result.sectionCount()).isEqualTo(3);
+        assertThat(result.errors()).extracting(ImportError::line).containsExactly(2, 4);
+        assertThat(result.errors()).extracting(ImportError::message)
+                .containsExactly("이 유형에서 쓸 수 없는 키입니다: 컬럼", "이 유형에서 쓸 수 없는 키입니다: 컬럼");
+        assertThat(result.rules()).extracting(ParsedRule::line).containsExactly(6);
+    }
+
+    @Test
+    @DisplayName("절 수는 오류가 난 절과 알 수 없는 유형 절도 센다. 절이 없으면 0")
+    void sectionCount() {
+        assertThat(parse("## 규칙: x", "## 기간 기준: shop_order", "- 컬럼: ordered_at", "## 용어:").sectionCount())
+                .isEqualTo(3);
+        assertThat(parse("# 제목", "문장", "- 조건: a").sectionCount()).isZero();
+        assertThat(BusinessRuleMarkdownParser.parse(null).sectionCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("닫히지 않은 코드 펜스는 연 행 오류이고 그 뒤 절이 조용히 사라지지 않는다 (QA R2)")
+    void unclosedFence() {
+        ParseResult result = parse(
+                "## 기간 기준: shop_order",
+                "- 컬럼: ordered_at",
+                "```",
+                "## 기본 조건: shop_order",
+                "- 조건: a = 1");
+
+        ImportError error = singleError(result);
+        assertThat(error.line()).isEqualTo(3);
+        assertThat(error.heading()).isEqualTo("기간 기준: shop_order");
+        assertThat(error.message()).isEqualTo("코드 펜스(```)가 닫히지 않았습니다. 이 행 뒤의 내용은 해석하지 않았습니다");
         assertThat(result.rules()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("닫히지 않은 HTML 주석은 연 행 오류. 첫 절 이전이면 heading 은 null (QA R2)")
+    void unclosedComment() {
+        ParseResult result = parse("# 제목", "<!-- 설명", "## 기간 기준: shop_order", "- 컬럼: ordered_at");
+
+        ImportError error = singleError(result);
+        assertThat(error.line()).isEqualTo(2);
+        assertThat(error.heading()).isNull();
+        assertThat(error.message()).isEqualTo("HTML 주석(<!--)이 닫히지 않았습니다. 이 행 뒤의 내용은 해석하지 않았습니다");
+        assertThat(result.rules()).isEmpty();
+        assertThat(result.sectionCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("절에 이미 오류가 있어도 닫히지 않은 펜스 오류는 남긴다 (QA R2)")
+    void unclosedFenceAfterSectionError() {
+        ParseResult result = parse("## 기본 조건: shop_order", "- 컬럼: x", "```", "## 용어: 취소 주문");
+
+        assertThat(result.errors()).extracting(ImportError::line).containsExactly(2, 3);
+    }
+
+    @Test
+    @DisplayName("주석 안 4000자 초과 행이 --> 로 끝나면 주석을 닫고 오류를 내지 않는다 (QA R3)")
+    void longLineClosingComment() {
+        ParseResult result = parse(
+                "<!--",
+                "a".repeat(BusinessRuleMarkdownParser.MAX_LINE_LENGTH + 1) + "-->",
+                "## 기간 기준: shop_order",
+                "- 컬럼: ordered_at");
+
+        assertThat(single(result).line()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("펜스 안과 주석 안의 4000자 초과 행은 무시한다 (QA R3)")
+    void longLineInsideFenceOrComment() {
+        String longLine = "a".repeat(BusinessRuleMarkdownParser.MAX_LINE_LENGTH + 1);
+        ParseResult result = parse(
+                "## 기본 조건: shop_order",
+                "```",
+                longLine,
+                "```",
+                "<!--",
+                longLine,
+                "-->",
+                "- 조건: a = 1");
+
+        assertThat(single(result).request().conditionText()).isEqualTo("a = 1");
+    }
+
+    @Test
+    @DisplayName("4000자 초과 절 제목 행은 새 절을 열고 그 절 오류로 남긴다. 앞 절 규칙과 다음 행은 영향받지 않는다 (QA R3)")
+    void longHeadingOpensNewSection() {
+        String heading = "## 기본 조건: " + "t".repeat(BusinessRuleMarkdownParser.MAX_LINE_LENGTH);
+        ParseResult result = parse(
+                "## 기간 기준: shop_order",
+                "- 컬럼: ordered_at",
+                heading,
+                "- 조건: a = 1",
+                "## 기본 조건: shop_order",
+                "- 조건: deleted_yn = 'N'");
+
+        ImportError error = singleError(result);
+        assertThat(error.line()).isEqualTo(3);
+        assertThat(error.message()).isEqualTo("한 줄은 4000자를 넘을 수 없습니다");
+        assertThat(error.heading()).startsWith("기본 조건: ttt").endsWith("...").hasSizeLessThan(110);
+        assertThat(result.rules()).extracting(ParsedRule::line).containsExactly(1, 5);
+        assertThat(result.sectionCount()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("공백으로 4000자를 넘긴 짧은 절 제목은 잘라 내지 않고 그대로 heading 으로 남긴다 (QA B1)")
+    void longHeadingPaddedWithSpaces() {
+        ParseResult result = parse(
+                "## 기본 조건: t" + " ".repeat(BusinessRuleMarkdownParser.MAX_LINE_LENGTH),
+                "- 조건: a = 1",
+                "## 기간 기준: shop_order",
+                "- 컬럼: ordered_at");
+
+        ImportError error = singleError(result);
+        assertThat(error.line()).isEqualTo(1);
+        assertThat(error.heading()).isEqualTo("기본 조건: t");
+        assertThat(error.message()).isEqualTo("한 줄은 4000자를 넘을 수 없습니다");
+        assertThat(result.rules()).extracting(ParsedRule::line).containsExactly(3);
+    }
+
+    @Test
+    @DisplayName("공백 제외 정확히 100자인 긴 절 제목은 '...' 을 붙이지 않는다 (QA B1 경계)")
+    void longHeadingExactlyEchoLength() {
+        String heading = "기본 조건: " + "t".repeat(100 - "기본 조건: ".length());
+        assertThat(heading).hasSize(100);
+
+        ImportError error = singleError(parse("## " + heading + " ".repeat(BusinessRuleMarkdownParser.MAX_LINE_LENGTH)));
+
+        assertThat(error.heading()).isEqualTo(heading);
+    }
+
+    @Test
+    @DisplayName("알 수 없는 유형 절 안의 ### 와 4000자 초과 행도 오류를 내지 않는다 (QA R4)")
+    void unknownTypeSkipsLevel3AndLongLines() {
+        ParseResult result = parse(
+                "## 규칙: t",
+                "### h",
+                "a".repeat(BusinessRuleMarkdownParser.MAX_LINE_LENGTH + 1),
+                "## 기간 기준: shop_order",
+                "- 컬럼: ordered_at");
+
+        ImportError error = singleError(result);
+        assertThat(error.line()).isEqualTo(1);
+        assertThat(error.message()).isEqualTo("알 수 없는 규칙 유형입니다: 규칙");
+        assertThat(result.rules()).extracting(ParsedRule::line).containsExactly(4);
     }
 
     @Test
@@ -360,6 +540,8 @@ class BusinessRuleMarkdownParserTest {
 
         assertThat(result.errors()).extracting(ImportError::line).containsExactly(2, 3);
         assertThat(result.errors()).allSatisfy(e -> assertThat(e.heading()).isNull());
+        assertThat(result.errors()).extracting(ImportError::message)
+                .containsOnly("항목행은 '## 유형: 대상' 절 안에 있어야 합니다");
         assertThat(result.rules()).isEmpty();
     }
 
@@ -379,6 +561,7 @@ class BusinessRuleMarkdownParserTest {
         ImportError error = singleError(result);
         assertThat(error.line()).isEqualTo(2);
         assertThat(error.key()).isEqualTo("자동 포함");
+        assertThat(error.message()).isEqualTo("자동 포함 값은 예/아니오 중 하나여야 합니다: 가끔");
     }
 
     @ParameterizedTest
@@ -445,7 +628,25 @@ class BusinessRuleMarkdownParserTest {
         ParseResult result = parse("## 기본 조건: shop_order", ok + "a");
         ImportError error = singleError(result);
         assertThat(error.line()).isEqualTo(2);
+        assertThat(error.message()).isEqualTo("한 줄은 4000자를 넘을 수 없습니다");
         assertThat(result.rules()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {3999, 4000, 4001})
+    @DisplayName("한 줄 길이 경계: 3999, 4000자는 허용, 4001자는 오류")
+    void lineLengthBoundary(int length) {
+        String prefix = "- 조건: ";
+        String line = prefix + "a".repeat(length - prefix.length());
+        assertThat(line).hasSize(length);
+
+        ParseResult result = parse("## 기본 조건: shop_order", line);
+
+        if (length <= BusinessRuleMarkdownParser.MAX_LINE_LENGTH) {
+            assertThat(single(result).request().conditionText()).hasSize(length - prefix.length());
+        } else {
+            assertThat(singleError(result).line()).isEqualTo(2);
+        }
     }
 
     @Test
@@ -486,6 +687,13 @@ class BusinessRuleMarkdownParserTest {
         assertThat(result.errors()).extracting(ImportError::line).containsExactly(1, 3, 5, 8, 9, 10);
         assertThat(result.errors()).extracting(ImportError::key)
                 .containsExactly("테이블", "조건", "컬럼", "조건", "컬럼", null);
+        assertThat(result.errors()).extracting(ImportError::message).containsExactly(
+                "필수 키가 없습니다: 테이블",
+                "용어 절에는 '조건' 또는 '값' 중 하나가 필요합니다",
+                "용어 절에 '값' 을 쓰면 '컬럼' 이 필요합니다",
+                "필수 키가 없습니다: 조건",
+                "필수 키가 없습니다: 컬럼",
+                "값 목록 절에는 '- 코드: 의미' 행이 1개 이상 필요합니다");
         assertThat(result.rules()).isEmpty();
     }
 

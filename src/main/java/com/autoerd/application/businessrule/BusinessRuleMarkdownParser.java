@@ -18,12 +18,18 @@ import java.util.regex.Pattern;
  * 길이/형식 안전성/값 목록 검증은 기존 {@link BusinessRuleValidator} 가, 테이블/컬럼 존재 검증은 서비스가 맡는다.
  * 파일 크기, 인코딩, 규칙 수 상한도 서비스 계층 책임이라 여기서 다루지 않는다.
  *
- * <p>오류가 하나라도 난 절은 규칙으로 내보내지 않고 오류만 남긴다.
+ * <p>오류가 하나라도 난 절은 규칙으로 내보내지 않고 오류만 남긴다. 절 하나에는 처음 난 오류 하나만 남긴다
+ * (설계 3.4). 예외로, 닫히지 않은 코드 펜스/HTML 주석 오류는 그 절에 이미 오류가 있어도 남긴다.
+ * 그 뒤의 내용이 모두 무시되었다는 것을 알려야 하기 때문이다.
  */
 public final class BusinessRuleMarkdownParser {
 
     /** 한 줄 최대 길이 (설계 1.1). 넘으면 그 행을 오류로 표시한다. */
     public static final int MAX_LINE_LENGTH = 4000;
+
+    /** 4000자를 넘는 절 제목을 오류의 heading 으로 돌려줄 때 남기는 앞부분 길이. */
+    private static final int MAX_HEADING_ECHO = 100;
+    private static final String ELLIPSIS = "...";
 
     private static final Pattern LINE_BREAK = Pattern.compile("\r\n|\r|\n");
     private static final char BOM = '﻿';
@@ -73,8 +79,12 @@ public final class BusinessRuleMarkdownParser {
 
     /**
      * 파서 결과. 두 목록 모두 파일에 나온 순서다.
+     *
+     * @param sectionCount "## " 로 시작한 절 수. 제목 오류(알 수 없는 유형 등)가 난 절도 센다.
+     *                     절마다 규칙 하나 또는 오류 하나가 되므로, 절 밖 오류를 빼면
+     *                     rules 수 + (절에 속한 오류 수) = sectionCount 이다 (QA R1)
      */
-    public record ParseResult(List<ParsedRule> rules, List<ImportError> errors) {
+    public record ParseResult(List<ParsedRule> rules, List<ImportError> errors, int sectionCount) {
         public ParseResult {
             rules = List.copyOf(rules);
             errors = List.copyOf(errors);
@@ -97,7 +107,7 @@ public final class BusinessRuleMarkdownParser {
         }
     }
 
-    /** 필드 값을 쓴 행과 양식 키 (값 목록 절 코드 행은 코드). */
+    /** 필드 값을 쓴 행과 양식 키. 제목에서 온 필드와 값 목록 절 코드 행은 key 가 null 이다. */
     public record FieldLine(int line, String key) {
     }
 
@@ -120,8 +130,8 @@ public final class BusinessRuleMarkdownParser {
         for (int i = 0; i < lines.length; i++) {
             parser.accept(i + 1, lines[i]);
         }
-        parser.closeSection();
-        return new ParseResult(parser.rules, parser.errors);
+        parser.finish();
+        return new ParseResult(parser.rules, parser.errors, parser.sectionCount);
     }
 
     /** 한 번의 해석 상태. parse 호출마다 새로 만든다. */
@@ -130,13 +140,16 @@ public final class BusinessRuleMarkdownParser {
         private final List<ImportError> errors = new ArrayList<>();
         private boolean inFence;
         private boolean inComment;
+        /** 지금 열린 펜스/주석을 연 행. 파일 끝에서 열린 채이면 이 행에 오류를 남긴다 (QA R2). */
+        private int openedAt;
+        private int sectionCount;
         private Section section;
 
+        /**
+         * 행 하나를 처리한다. 순서: 주석/펜스 상태 전환 -> 절 제목 -> 제목 오류 절의 나머지 행 건너뜀 ->
+         * 한 줄 길이 -> 나머지. 주석/펜스 안과 제목 오류 절 안에서는 길이 검사를 하지 않는다 (QA R3, R4).
+         */
         void accept(int lineNo, String line) {
-            if (line.length() > MAX_LINE_LENGTH) {
-                error(lineNo, null, "한 줄은 " + MAX_LINE_LENGTH + "자를 넘을 수 없습니다");
-                return;
-            }
             String trimmed = line.trim();
             if (inComment) {
                 inComment = !trimmed.contains(COMMENT_CLOSE);
@@ -148,23 +161,30 @@ public final class BusinessRuleMarkdownParser {
             }
             if (trimmed.startsWith(FENCE)) {
                 inFence = true;
+                openedAt = lineNo;
                 return;
             }
             if (trimmed.startsWith(COMMENT_OPEN)) {
                 inComment = !trimmed.substring(COMMENT_OPEN.length()).contains(COMMENT_CLOSE);
+                openedAt = lineNo;
                 return;
             }
             if (trimmed.isEmpty()) {
                 return;
             }
-            if (line.startsWith("###")) {
+            if (line.startsWith("## ")) {
+                openSection(lineNo, line);
+                return;
+            }
+            if (section != null && section.skipRest) {
+                return; // 제목 오류 뒤의 나머지 행은 오류 연쇄를 막기 위해 건너뛴다
+            }
+            if (line.length() > MAX_LINE_LENGTH) {
+                error(lineNo, null, lineTooLongMessage());
+            } else if (line.startsWith("###")) {
                 error(lineNo, null, "### 이하 제목은 지원하지 않습니다");
-            } else if (line.startsWith("## ")) {
-                openSection(lineNo, line.substring(3).trim());
             } else if (line.startsWith("# ")) {
                 return; // 문서 제목
-            } else if (section != null && section.skipRest) {
-                return; // 제목 오류 뒤의 나머지 행은 오류 연쇄를 막기 위해 건너뛴다
             } else if (line.startsWith("- ") || line.startsWith("* ")) {
                 item(lineNo, line.substring(2).trim());
             } else if (section != null) {
@@ -175,8 +195,15 @@ public final class BusinessRuleMarkdownParser {
             // 첫 절 이전의 일반 문장은 무시한다
         }
 
-        private void openSection(int lineNo, String headingText) {
+        private void openSection(int lineNo, String line) {
             closeSection();
+            sectionCount++;
+            String headingText = line.substring(3).trim();
+            if (line.length() > MAX_LINE_LENGTH) {
+                section = new Section(lineNo, abbreviate(headingText));
+                headingError(lineTooLongMessage());
+                return;
+            }
             section = new Section(lineNo, headingText);
             int colon = headingText.indexOf(':');
             if (colon < 0) {
@@ -290,7 +317,16 @@ public final class BusinessRuleMarkdownParser {
                 error(lineNo, null, "값 목록 행의 코드가 비어 있습니다");
                 return;
             }
-            section.addValue(code, label == null ? null : emptyToNull(label), lineNo, code);
+            section.addValue(code, label == null ? null : emptyToNull(label), lineNo, null);
+        }
+
+        /** 파일 끝. 닫히지 않은 펜스/주석이 있으면 연 행에 오류를 남기고 마지막 절을 닫는다 (QA R2). */
+        void finish() {
+            if (inFence || inComment) {
+                String what = inFence ? "코드 펜스(" + FENCE + ")가" : "HTML 주석(" + COMMENT_OPEN + ")이";
+                forceError(openedAt, what + " 닫히지 않았습니다. 이 행 뒤의 내용은 해석하지 않았습니다");
+            }
+            closeSection();
         }
 
         void closeSection() {
@@ -345,13 +381,29 @@ public final class BusinessRuleMarkdownParser {
             error(section.line, null, message);
         }
 
+        /** 오류를 남긴다. 절 안이면 그 절의 첫 오류만 남긴다 (QA R1, 설계 3.4). */
         private void error(int lineNo, String key, String message) {
+            if (section != null && section.hasError) {
+                return;
+            }
+            forceError(lineNo, key, message);
+        }
+
+        private void forceError(int lineNo, String message) {
+            forceError(lineNo, null, message);
+        }
+
+        private void forceError(int lineNo, String key, String message) {
             String heading = null;
             if (section != null) {
                 section.hasError = true;
                 heading = section.headingText;
             }
             errors.add(new ImportError(lineNo, heading, key, message));
+        }
+
+        private static String lineTooLongMessage() {
+            return "한 줄은 " + MAX_LINE_LENGTH + "자를 넘을 수 없습니다";
         }
     }
 
@@ -430,6 +482,11 @@ public final class BusinessRuleMarkdownParser {
             return value.substring(1, value.length() - 1).trim();
         }
         return value;
+    }
+
+    /** 앞 MAX_HEADING_ECHO 자만 남긴다. 그보다 길 때만 "..." 을 붙인다 (공백으로 긴 행이 된 짧은 제목 대비, QA B1). */
+    private static String abbreviate(String text) {
+        return text.length() <= MAX_HEADING_ECHO ? text : text.substring(0, MAX_HEADING_ECHO) + ELLIPSIS;
     }
 
     private static String emptyToNull(String value) {

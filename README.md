@@ -84,6 +84,34 @@ SPRING_DATASOURCE_PASSWORD=<pass> \
 | GET | `/api/v1/projects/{id}/erd` | ERD 조회 |
 | POST | `/api/v1/projects/{id}/sql/generate` | SQL 생성 (SSE) |
 
+## 업무 규칙 Markdown 가져오기
+
+지정 양식의 Markdown 파일 하나로 프로젝트 업무 규칙을 한 번에 등록합니다. 양식 설명은 예시 파일 `src/main/resources/business-rules/import-template.md` 의 HTML 주석에 있고, 아래 양식 내려받기 API 가 같은 파일을 돌려줍니다.
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | `/api/v1/projects/{id}/business-rules/import/template` | 양식 예시 내려받기 (`text/markdown`) |
+| POST | `/api/v1/projects/{id}/business-rules/import/preview` | 미리보기. multipart `file`. DB 는 바꾸지 않습니다 |
+| POST | `/api/v1/projects/{id}/business-rules/import` | 확정. multipart `file`, `allowPartial` (`true`/`false`, 기본 `false`) |
+
+양식 요약 (예시 값은 가상 데이터입니다):
+
+```markdown
+## 용어: 취소 주문
+- 테이블: shop_order
+- 조건: order_status IN ('C1', 'C2')
+
+## 값 목록: shop_order.order_status
+- C1: 고객 취소
+- C2: 관리자 취소
+```
+
+- 절(`## 유형: 대상`) 하나가 규칙 하나입니다. 유형은 용어, 기본 조건, 기간 기준, 함께 쓰는 테이블, 값 목록입니다.
+- 파일: `.md`/`.markdown`, UTF-8 (BOM 허용), 1MB 이하 (`app.business-rules.import.max-file-bytes`), 한 줄 4000자 이하입니다. 규칙 절이 없거나 프로젝트 상한(`app.business-rules.max-per-project`)보다 많으면 파일 전체를 거절합니다.
+- 검증: 화면 등록과 같은 형식 검증과 테이블/컬럼 존재 확인을 거칩니다. 오류는 행 번호와 함께 돌려주며, 절 하나에는 첫 오류 하나만 담습니다 (응답 최대 200건).
+- 같은 규칙: 유형별 식별 키(용어는 테이블 + 용어, 기본 조건은 테이블 + 조건식, 기간 기준/값 목록은 테이블 + 컬럼, 함께 쓰는 테이블은 두 테이블)가 기존 규칙과 같으면 내용이 같을 때 `SKIP_SAME`, 다를 때 `CONFLICT` 로 표시하고 등록하지 않습니다. 기존 규칙을 덮어쓰지 않습니다.
+- 확정: 미리보기와 같은 해석을 다시 합니다. 오류나 충돌이 있으면 `allowPartial=true` 일 때만 나머지를 등록하고, 아니면 400 과 미리보기 본문을 돌려줍니다. 등록은 한 트랜잭션입니다.
+
 ## 테스트
 
 ```bash
