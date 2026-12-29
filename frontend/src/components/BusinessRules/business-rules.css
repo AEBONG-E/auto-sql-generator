@@ -262,6 +262,14 @@
   gap: 2px;
   font-size: 13px;
 }
+/* 처리 중인 등록 버튼. 포커스를 지키려고 disabled 대신 aria-disabled 를 쓴다 (.btn:disabled 와 같은 모양) */
+.rule-form-actions .btn[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.rule-form-actions .btn-primary[aria-disabled='true']:hover {
+  background: var(--accent);
+}
 .rule-import-done {
   color: var(--success);
 }

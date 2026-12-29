@@ -15,6 +15,7 @@ const load = (path) => server.ssrLoadModule(`/${path}`)
 let lib
 let api
 let view
+let flow
 const realFetch = globalThis.fetch
 
 before(async () => {
@@ -28,6 +29,7 @@ before(async () => {
   })
   lib = await load('src/lib/businessRuleImport.ts')
   api = await load('src/api/businessRules.ts')
+  flow = await load('src/lib/businessRuleImportState.ts')
   view = await load('src/components/BusinessRules/BusinessRuleImport.tsx')
 })
 
@@ -137,7 +139,7 @@ test('파일 내용은 텍스트로만 표시한다 (HTML 이 해석되지 않�
 test('확정 버튼: 오류/충돌이 있으면 나머지만 등록 문구, 없으면 n건 등록', () => {
   const withProblems = confirmButton(renderBody({ preview: preview() }))
   assert.equal(withProblems[1], '오류/충돌 제외하고 1건 등록')
-  assert.ok(!/disabled/.test(withProblems[0]))
+  assert.doesNotMatch(withProblems[0], / disabled=/)
 
   const clean = preview({ errors: [], summary: { create: 2, skipSame: 0, conflict: 0, error: 0 } })
   const button = confirmButton(renderBody({ preview: clean }))
@@ -149,18 +151,18 @@ test('확정 버튼: 오류/충돌이 있으면 나머지만 등록 문구, 없�
 test('확정 버튼: 상한 초과면 비활성이고 경고를 보여 준다', () => {
   const p = preview({ limit: { current: 499, max: 500, afterImport: 501, exceeded: true } })
   const html = renderBody({ preview: p })
-  assert.match(confirmButton(html)[0], /disabled/)
+  assert.match(confirmButton(html)[0], / disabled=/)
   assert.match(html, /등록 후 규칙 수\(501건\)가 프로젝트 상한\(500건\)을 넘어 등록할 수 없습니다/)
 })
 
 test('확정 버튼: 등록 대상이 0건이면 비활성이다', () => {
   const p = preview({ summary: { create: 0, skipSame: 1, conflict: 0, error: 0 }, errors: [] })
-  assert.match(confirmButton(renderBody({ preview: p }))[0], /disabled/)
+  assert.match(confirmButton(renderBody({ preview: p }))[0], / disabled=/)
 })
 
 test('오류 메시지(400 등)는 모달 안에 그대로 보여 준다', () => {
   const html = renderBody({ error: '파일 크기는 10MB를 초과할 수 없습니다' })
-  assert.match(html, /role="alert">파일 크기는 10MB를 초과할 수 없습니다</)
+  assert.match(html, /role="alert"[^>]*>파일 크기는 10MB를 초과할 수 없습니다</)
 })
 
 test('결과: 확정 응답의 실제 건수와 오류를 보여 주고 확정 버튼은 없다', () => {
@@ -243,4 +245,153 @@ test('확정 400 preview 없음(상한 초과, 파일 단위 오류): 메시지�
 
 test('양식 예시 주소', () => {
   assert.equal(api.businessRuleTemplateUrl(7), '/api/v1/projects/7/business-rules/import/template')
+})
+
+/** 화면의 useReducer 자리. 화면과 같은 reducer 와 요청 함수를 쓴다 */
+function importStore() {
+  const store = {
+    state: flow.INITIAL_IMPORT_STATE,
+    dispatch: (action) => {
+      store.state = flow.importReducer(store.state, action)
+    },
+    html: () => {
+      const { file: selected, preview: shown, result, error, busy } = store.state
+      return renderBody({ fileName: selected?.name ?? null, preview: shown, result, error, busy })
+    },
+  }
+  return store
+}
+
+/** 요청마다 응답 시점을 테스트가 정한다 */
+function deferredFetch() {
+  const pending = []
+  globalThis.fetch = () =>
+    new Promise((resolve) => {
+      pending.push((status, body) => resolve(new Response(JSON.stringify(body), { status })))
+    })
+  return pending
+}
+
+function previewOf(term) {
+  return preview({
+    items: [{ line: 3, heading: `용어: ${term}`, action: 'CREATE', existingRuleId: null, rule: rule({ term }) }],
+    errors: [],
+    summary: { create: 1, skipSame: 0, conflict: 0, error: 0 },
+  })
+}
+
+const importResult = { created: 1, skippedSame: 0, conflict: 0, error: 0, createdRuleIds: [31], errors: [] }
+
+async function storeWithPreview(term) {
+  const store = importStore()
+  mockFetch(200, previewOf(term))
+  await flow.selectImportFile(7, file(), 1, store.dispatch)
+  assert.equal(store.state.busy, null)
+  assert.match(store.html(), new RegExp(term))
+  return store
+}
+
+test('상태 전환: 확정 400 에 preview 가 있으면 미리보기 표를 그 내용으로 바꾼다', async () => {
+  const store = await storeWithPreview('이전 용어')
+  mockFetch(400, { error: '충돌 1건이 있어 등록하지 않았습니다', preview: preview() })
+  await flow.confirmImport(7, store.state, store.dispatch, () => assert.fail('등록되지 않아야 합니다'))
+
+  const html = store.html()
+  assert.doesNotMatch(html, /이전 용어/)
+  assert.match(html, /취소 주문/)
+  assert.match(html, /충돌 \(규칙 15\)/)
+  assert.match(html, /role="alert"[^>]*>충돌 1건이 있어 등록하지 않았습니다</)
+  assert.equal(confirmButton(html)[1], '오류/충돌 제외하고 1건 등록')
+  assert.equal(store.state.busy, null)
+})
+
+test('상태 전환: 확정 실패에 preview 가 없으면 표는 두고 메시지만 보여 준다', async () => {
+  for (const [status, body, message] of [
+    [400, { error: '상한을 넘었습니다' }, '상한을 넘었습니다'],
+    [500, { error: '서버 오류' }, '서버 오류'],
+  ]) {
+    const store = await storeWithPreview('이전 용어')
+    mockFetch(status, body)
+    await flow.confirmImport(7, store.state, store.dispatch, () => assert.fail('등록되지 않아야 합니다'))
+    assert.match(store.html(), /이전 용어/)
+    assert.equal(store.state.error, message)
+    assert.equal(store.state.busy, null)
+  }
+})
+
+test('상태 전환: 늦게 도착한 이전 미리보기 응답(성공, 실패)은 무시한다', async () => {
+  for (const [status, body] of [[200, previewOf('이전 용어')], [400, { error: '이전 오류' }]]) {
+    const store = importStore()
+    const pending = deferredFetch()
+    const first = flow.selectImportFile(7, file(), 1, store.dispatch)
+    const second = flow.selectImportFile(7, file(), 2, store.dispatch)
+
+    // 새 요청을 기다리는 중에 이전 응답이 와도 처리 중 상태가 풀리지 않는다
+    pending[0](status, body)
+    await first
+    assert.equal(store.state.busy, 'preview')
+    assert.equal(store.state.preview, null)
+    assert.equal(store.state.error, null)
+
+    pending[1](200, previewOf('새 용어'))
+    await second
+    assert.match(store.html(), /새 용어/)
+    assert.equal(store.state.busy, null)
+  }
+})
+
+test('상태 전환: 새 응답이 먼저 온 뒤 도착한 이전 응답도 무시한다', async () => {
+  const store = importStore()
+  const pending = deferredFetch()
+  const first = flow.selectImportFile(7, file(), 1, store.dispatch)
+  const second = flow.selectImportFile(7, file(), 2, store.dispatch)
+  pending[1](200, previewOf('새 용어'))
+  await second
+  pending[0](200, previewOf('이전 용어'))
+  await first
+  assert.match(store.html(), /새 용어/)
+  assert.doesNotMatch(store.html(), /이전 용어/)
+})
+
+test('상태 전환: 파일을 다시 고른 뒤 도착한 이전 확정 응답은 화면에 반영하지 않는다', async () => {
+  for (const [status, body, imported] of [
+    [201, importResult, 1],
+    [400, { error: '이전 거절', preview: preview() }, 0],
+  ]) {
+    const store = await storeWithPreview('이전 용어')
+    const pending = deferredFetch()
+    let importedCount = 0
+    const confirming = flow.confirmImport(7, store.state, store.dispatch, () => importedCount++)
+    const selecting = flow.selectImportFile(7, file(), 2, store.dispatch)
+    pending[1](200, previewOf('새 용어'))
+    await selecting
+    const current = store.state
+    pending[0](status, body)
+    await confirming
+    assert.equal(store.state, current)
+    // 서버에는 등록됐으므로 목록은 다시 읽는다
+    assert.equal(importedCount, imported)
+  }
+})
+
+test('확정 처리 중: 다시 눌러도 요청은 한 번이고, 등록 버튼은 포커스를 잃지 않게 disabled 가 아니다', async () => {
+  const store = await storeWithPreview('취소 주문')
+  const pending = deferredFetch()
+  const first = flow.confirmImport(7, store.state, store.dispatch, () => {})
+  void flow.confirmImport(7, store.state, store.dispatch, () => {})
+  assert.equal(pending.length, 1)
+
+  const [tag, label] = confirmButton(store.html())
+  assert.equal(label, '등록 중...')
+  assert.match(tag, /aria-disabled="true"/)
+  assert.doesNotMatch(tag, / disabled=/)
+
+  pending[0](201, importResult)
+  await first
+  assert.match(store.html(), /가져오기를 마쳤습니다/)
+})
+
+test('확정 결과: 성공 요약과 오류 메시지는 포커스를 받을 수 있다', () => {
+  assert.match(renderBody({ preview: preview(), result: importResult }), /rule-import-done" role="status" tabindex="-1"/)
+  assert.match(renderBody({ preview: preview(), error: '거절' }), /role="alert" tabindex="-1">거절</)
 })

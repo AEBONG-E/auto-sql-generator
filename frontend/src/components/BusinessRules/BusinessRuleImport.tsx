@@ -1,6 +1,5 @@
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useReducer, useRef, type ChangeEvent, type RefObject } from 'react'
 import * as rulesApi from '../../api/businessRules'
-import { ApiError } from '../../api/http'
 import { RULE_TYPE_SPECS, formatValueItems, ruleTarget } from '../../lib/businessRule'
 import {
   IMPORT_ACTION_LABEL,
@@ -10,6 +9,13 @@ import {
   formatImportSummary,
   importConfirmState,
 } from '../../lib/businessRuleImport'
+import {
+  INITIAL_IMPORT_STATE,
+  confirmImport,
+  importReducer,
+  selectImportFile,
+  type ImportBusy,
+} from '../../lib/businessRuleImportState'
 import type {
   BusinessRule,
   BusinessRuleImportError,
@@ -24,12 +30,6 @@ import { Spinner } from '../common/Spinner'
  * 업무 규칙 Markdown 가져오기 (이슈 #36 설계 5.3).
  * 파일 내용(제목, 조건, 오류 메시지)은 React 텍스트로만 표시한다 (dangerouslySetInnerHTML 금지).
  */
-
-type Busy = 'preview' | 'confirm' | null
-
-function errorMessage(err: unknown, fallback: string): string {
-  return err instanceof ApiError ? err.message : fallback
-}
 
 /** ruleTarget, formatValueItems 는 규칙 내용 필드만 읽으므로 미리보기 규칙에도 쓴다 */
 function asRule(item: BusinessRuleImportItem): BusinessRule {
@@ -151,10 +151,16 @@ function PreviewPanel({ preview }: { preview: BusinessRuleImportPreview }) {
   )
 }
 
-function ResultPanel({ result }: { result: BusinessRuleImportResult }) {
+function ResultPanel({
+  result,
+  outcomeRef,
+}: {
+  result: BusinessRuleImportResult
+  outcomeRef?: RefObject<HTMLDivElement | null>
+}) {
   return (
     <div className="rule-import-section">
-      <div className="rule-import-summary rule-import-done" role="status">
+      <div className="rule-import-summary rule-import-done" role="status" tabIndex={-1} ref={outcomeRef}>
         <strong>가져오기를 마쳤습니다: {formatImportResult(result)}</strong>
       </div>
       <ImportErrorTable errors={result.errors} truncated={result.errors.length < result.error} total={result.error} />
@@ -168,7 +174,9 @@ export interface BusinessRuleImportBodyProps {
   preview: BusinessRuleImportPreview | null
   result: BusinessRuleImportResult | null
   error: string | null
-  busy: Busy
+  busy: ImportBusy
+  /** 확정이 끝나면 포커스를 받을 영역. 실패면 오류 메시지, 성공이면 결과 요약에 붙는다 */
+  outcomeRef?: RefObject<HTMLDivElement | null>
   onFileChange: (e: ChangeEvent<HTMLInputElement>) => void
   onConfirm: () => void
   onClose: () => void
@@ -182,6 +190,7 @@ export function BusinessRuleImportBody({
   result,
   error,
   busy,
+  outcomeRef,
   onFileChange,
   onConfirm,
   onClose,
@@ -213,11 +222,11 @@ export function BusinessRuleImportBody({
           </div>
         )}
         {error && (
-          <div className="rule-form-error" role="alert">
+          <div className="rule-form-error" role="alert" tabIndex={-1} ref={outcomeRef}>
             {error}
           </div>
         )}
-        {result ? <ResultPanel result={result} /> : preview && <PreviewPanel preview={preview} />}
+        {result ? <ResultPanel result={result} outcomeRef={outcomeRef} /> : preview && <PreviewPanel preview={preview} />}
         {confirm?.reason && <div className="rule-import-warning">{confirm.reason}</div>}
       </div>
 
@@ -226,7 +235,13 @@ export function BusinessRuleImportBody({
           {result ? '닫기' : '취소'}
         </button>
         {confirm && (
-          <button className="btn btn-primary" onClick={onConfirm} disabled={confirm.disabled || busy !== null}>
+          // 처리 중에 disabled 로 바꾸면 포커스가 모달 밖으로 나간다. 중복 등록은 confirmImport 가 막는다
+          <button
+            className="btn btn-primary"
+            onClick={onConfirm}
+            disabled={confirm.disabled}
+            aria-disabled={busy !== null}
+          >
             {busy === 'confirm' ? '등록 중...' : confirm.label}
           </button>
         )}
@@ -244,60 +259,26 @@ interface BusinessRuleImportProps {
 }
 
 export function BusinessRuleImport({ projectId, onClose, onImported }: BusinessRuleImportProps) {
-  const [file, setFile] = useState<File | null>(null)
-  const [preview, setPreview] = useState<BusinessRuleImportPreview | null>(null)
-  const [result, setResult] = useState<BusinessRuleImportResult | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState<Busy>(null)
-  // 파일을 다시 고르면 앞선 요청의 응답은 버린다
+  const [state, dispatch] = useReducer(importReducer, INITIAL_IMPORT_STATE)
+  const { file, preview, result, error, busy } = state
   const requestSeq = useRef(0)
+  const outcomeRef = useRef<HTMLDivElement>(null)
+  const wasConfirming = useRef(false)
 
-  const onFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+  // 확정이 끝나면 등록 버튼이 사라지거나 비활성이 될 수 있으므로 결과나 오류 메시지로 포커스를 옮긴다
+  useEffect(() => {
+    if (wasConfirming.current && busy === null) outcomeRef.current?.focus()
+    wasConfirming.current = busy === 'confirm'
+  }, [busy])
+
+  const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0] ?? null
-    const seq = ++requestSeq.current
-    setPreview(null)
-    setResult(null)
-    setError(null)
-    setFile(null)
-    if (!selected) return
-    const sizeError = checkImportFile(selected)
-    if (sizeError) {
-      setError(sizeError)
-      e.target.value = ''
-      return
-    }
-    setFile(selected)
-    setBusy('preview')
-    try {
-      const next = await rulesApi.previewBusinessRuleImport(projectId, selected)
-      if (seq === requestSeq.current) setPreview(next)
-    } catch (err) {
-      if (seq === requestSeq.current) setError(errorMessage(err, '미리보기를 만들지 못했습니다'))
-    } finally {
-      if (seq === requestSeq.current) setBusy(null)
-    }
+    // 크기 초과로 거절한 파일은 입력을 비워 같은 파일을 다시 고를 수 있게 한다
+    if (selected && checkImportFile(selected)) e.target.value = ''
+    void selectImportFile(projectId, selected, ++requestSeq.current, dispatch)
   }
 
-  const onConfirm = async () => {
-    if (!file || !preview) return
-    const state = importConfirmState(preview)
-    if (state.disabled) return
-    const seq = requestSeq.current
-    setBusy('confirm')
-    setError(null)
-    try {
-      const done = await rulesApi.importBusinessRules(projectId, file, state.allowPartial)
-      onImported(done)
-      if (seq === requestSeq.current) setResult(done)
-    } catch (err) {
-      if (seq !== requestSeq.current) return
-      // 오류/충돌 거절이면 확정 시점의 미리보기로 표를 바꾼다. 그 외 400 은 메시지만 보여 준다
-      if (err instanceof rulesApi.BusinessRuleImportRejectedError) setPreview(err.preview)
-      setError(errorMessage(err, '업무 규칙을 가져오지 못했습니다'))
-    } finally {
-      if (seq === requestSeq.current) setBusy(null)
-    }
-  }
+  const onConfirm = () => void confirmImport(projectId, state, dispatch, onImported)
 
   return (
     <Modal title="Markdown 가져오기" onClose={onClose} className="rule-import-dialog">
@@ -308,6 +289,7 @@ export function BusinessRuleImport({ projectId, onClose, onImported }: BusinessR
         result={result}
         error={error}
         busy={busy}
+        outcomeRef={outcomeRef}
         onFileChange={onFileChange}
         onConfirm={onConfirm}
         onClose={onClose}
