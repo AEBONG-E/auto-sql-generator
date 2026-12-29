@@ -25,6 +25,29 @@ export function checkImportFile(file: { size: number }): string | null {
   return null
 }
 
+/** 고른 파일을 꺼낸다. 크기 초과로 거절할 파일은 화면에 남지 않으므로 입력도 비운다 */
+export function takeImportFile(input: HTMLInputElement): File | null {
+  const selected = input.files?.[0] ?? null
+  if (selected && checkImportFile(selected)) input.value = ''
+  return selected
+}
+
+/**
+ * 선택창을 취소하면 입력을 file 로 되돌린다. 돌려준 함수를 부르면 해제한다.
+ * React 의 onCancel 은 dialog 에만 연결되어 파일 입력에서는 불리지 않으므로 직접 등록한다.
+ */
+export function restoreImportFileOnCancel(input: HTMLInputElement, file: File | null): () => void {
+  const onCancel = () => {
+    if (!file) return // 열기 직전에 이미 비웠다
+    // 입력을 비우면 전에 꺼내 둔 FileList 도 함께 비워지므로 새로 만든다. 스크립트로 바꾸면 change 는 나지 않는다
+    const transfer = new DataTransfer()
+    transfer.items.add(file)
+    input.files = transfer.files
+  }
+  input.addEventListener('cancel', onCancel)
+  return () => input.removeEventListener('cancel', onCancel)
+}
+
 /**
  * 미리보기와 확정 요청 본문. 미리보기는 allowPartial 을 보내지 않는다.
  * allowPartial 은 서버가 문자열 "true"/"false" 로 받는다.

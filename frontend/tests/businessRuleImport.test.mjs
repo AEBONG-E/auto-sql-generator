@@ -82,21 +82,23 @@ function preview(overrides = {}) {
   }
 }
 
+function bodyProps(props) {
+  return {
+    templateUrl: '/api/v1/projects/1/business-rules/import/template',
+    file: file(),
+    preview: null,
+    result: null,
+    error: null,
+    busy: null,
+    onFileChange: () => {},
+    onConfirm: () => {},
+    onClose: () => {},
+    ...props,
+  }
+}
+
 function renderBody(props) {
-  return renderToStaticMarkup(
-    createElement(view.BusinessRuleImportBody, {
-      templateUrl: '/api/v1/projects/1/business-rules/import/template',
-      fileName: 'rules.md',
-      preview: null,
-      result: null,
-      error: null,
-      busy: null,
-      onFileChange: () => {},
-      onConfirm: () => {},
-      onClose: () => {},
-      ...props,
-    }),
-  )
+  return renderToStaticMarkup(createElement(view.BusinessRuleImportBody, bodyProps(props)))
 }
 
 function confirmButton(html) {
@@ -256,7 +258,7 @@ function importStore() {
     },
     html: () => {
       const { file: selected, preview: shown, result, error, busy } = store.state
-      return renderBody({ fileName: selected?.name ?? null, preview: shown, result, error, busy })
+      return renderBody({ file: selected, preview: shown, result, error, busy })
     },
   }
   return store
@@ -396,13 +398,9 @@ test('확정 결과: 성공 요약과 오류 메시지는 포커스를 받을 �
   assert.match(renderBody({ preview: preview(), error: '거절' }), /role="alert" tabindex="-1">거절</)
 })
 
-test('파일 이름: 고른 파일이 있으면 안내 줄에 보여 주고 입력의 기본 문구를 가린다', () => {
-  const picked = renderBody({ fileName: 'rules.md' })
-  assert.match(picked, /선택한 파일: rules\.md</)
-  assert.match(picked, /<input[^>]*class="rule-import-file-picked"/)
-  const empty = renderBody({ fileName: null })
-  assert.doesNotMatch(empty, /선택한 파일/)
-  assert.doesNotMatch(empty, /rule-import-file-picked/)
+test('파일 이름: 고른 파일이 있을 때만 안내 줄에 보여 준다', () => {
+  assert.match(renderBody({ file: file() }), /선택한 파일: rules\.md</)
+  assert.doesNotMatch(renderBody({ file: null }), /선택한 파일/)
 })
 
 test('상태 전환: 파일을 다시 고르면 이전 미리보기, 결과, 오류를 지우고 새로 확인한다', async () => {
@@ -446,4 +444,185 @@ test('확정 흐름: 오류/충돌이 있으면 allowPartial=true, 없으면 fal
     assert.equal(calls.length, 1)
     assert.equal(calls[0].init.body.get('allowPartial'), expected)
   }
+})
+
+/** 브라우저 파일 입력 흉내. value 를 비우면 files 가 비고, 스크립트로 바꿀 때는 change 가 나지 않는다 */
+class FakeFileInput extends EventTarget {
+  files = []
+  cancelListeners = 0
+  get value() {
+    return this.files[0] ? `C:\\fakepath\\${this.files[0].name}` : ''
+  }
+  set value(next) {
+    assert.equal(next, '')
+    this.files = []
+  }
+  addEventListener(type, listener) {
+    if (type === 'cancel') this.cancelListeners++
+    super.addEventListener(type, listener)
+  }
+  removeEventListener(type, listener) {
+    if (type === 'cancel') this.cancelListeners--
+    super.removeEventListener(type, listener)
+  }
+}
+
+class FakeDataTransfer {
+  files = []
+  items = { add: (added) => this.files.push(added) }
+}
+
+function findElement(node, type) {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElement(child, type)
+      if (found) return found
+    }
+    return null
+  }
+  if (!node?.props) return null
+  return node.type === type ? node : findElement(node.props.children, type)
+}
+
+/**
+ * 본문 컴포넌트가 실제로 돌려준 input 의 props(ref, onClick, onChange)로 선택창 동작을 흉내 낸다.
+ * React 처럼 상태가 바뀌면 이전 ref 를 해제하고 새 ref 를 연결한다.
+ */
+function importScreen(t) {
+  const realDataTransfer = globalThis.DataTransfer
+  globalThis.DataTransfer = FakeDataTransfer
+  t.after(() => {
+    globalThis.DataTransfer = realDataTransfer
+  })
+  const store = importStore()
+  const input = new FakeFileInput()
+  let seq = 0
+  let props
+  let detach
+  let selecting = Promise.resolve()
+  const render = () => {
+    detach?.()
+    const { file: selected, preview: shown, result, error, busy } = store.state
+    const onFileChange = (picked) => {
+      selecting = flow.selectImportFile(7, picked, ++seq, dispatch)
+    }
+    const body = view.BusinessRuleImportBody(bodyProps({ file: selected, preview: shown, result, error, busy, onFileChange }))
+    props = findElement(body, 'input').props
+    detach = props.ref(input)
+  }
+  const dispatch = (action) => {
+    store.dispatch(action)
+    render()
+  }
+  render()
+  const click = () => {
+    assert.equal(props.disabled, false)
+    props.onClick({ currentTarget: input, target: input })
+  }
+  return {
+    store,
+    input,
+    dispatch,
+    isDisabled: () => props.disabled,
+    async pick(picked) {
+      click()
+      // 브라우저는 이미 들어 있는 파일과 같은 파일을 고르면 change 를 내지 않는다
+      if (input.files[0]?.name === picked.name) return
+      input.files = [picked]
+      props.onChange({ currentTarget: input, target: input })
+      await selecting
+    },
+    cancel() {
+      click()
+      assert.equal(input.files.length, 0)
+      input.dispatchEvent(new Event('cancel', { bubbles: true }))
+    },
+  }
+}
+
+test('파일 입력: 같은 파일을 다시 골라도 미리보기를 다시 요청하고 입력에 파일이 남는다', async (t) => {
+  const screen = importScreen(t)
+  mockFetch(400, { error: '파일 오류' })
+  await screen.pick(file())
+  assert.equal(screen.store.state.error, '파일 오류')
+
+  const calls = mockFetch(200, previewOf('고친 용어'))
+  const fixed = file()
+  await screen.pick(fixed)
+  assert.equal(calls.length, 1)
+  assert.equal(screen.input.files[0], fixed)
+  assert.match(screen.store.html(), /고친 용어/)
+  assert.match(screen.store.html(), /선택한 파일: rules\.md</)
+})
+
+test('파일 입력: 선택창을 취소하면(연속 두 번 포함) 화면과 입력이 그대로이고 다시 요청하지 않는다', async (t) => {
+  const confirmWith = (status, body) => async (screen) => {
+    mockFetch(status, body)
+    await flow.confirmImport(7, screen.store.state, screen.dispatch, () => {})
+  }
+  for (const [filled, prepare] of [
+    ['preview', async () => {}],
+    ['error', confirmWith(400, { error: '거절', preview: preview() })],
+    ['result', confirmWith(201, importResult)],
+  ]) {
+    const screen = importScreen(t)
+    mockFetch(200, previewOf('이전 용어'))
+    await screen.pick(new File(['a'], 'first.md'))
+    const picked = file()
+    await screen.pick(picked)
+    await prepare(screen)
+    assert.ok(screen.store.state[filled])
+
+    const before = screen.store.state
+    const calls = mockFetch(200, previewOf('요청되면 안 됨'))
+    for (let i = 0; i < 2; i++) {
+      screen.cancel()
+      assert.equal(screen.input.files.length, 1)
+      assert.equal(screen.input.files[0], picked)
+      assert.equal(screen.store.state, before)
+    }
+    assert.equal(calls.length, 0)
+    // 다시 그릴 때마다 이전 리스너를 해제한다
+    assert.equal(screen.input.cancelListeners, 1)
+  }
+})
+
+test('파일 입력: 파일이 없는 상태에서 취소하면 오류 없이 그대로다', (t) => {
+  const screen = importScreen(t)
+  screen.cancel()
+  assert.equal(screen.input.files.length, 0)
+  assert.equal(screen.store.state, flow.INITIAL_IMPORT_STATE)
+})
+
+test('파일 입력: 크기 초과로 거절하면 입력도 비우고, 취소해도 거절한 파일이나 이전 파일이 되살아나지 않는다', async (t) => {
+  const screen = importScreen(t)
+  mockFetch(200, previewOf('이전 용어'))
+  await screen.pick(file())
+  const calls = mockFetch(200, previewOf('요청되면 안 됨'))
+  await screen.pick(new File(['a'.repeat(1024 * 1024 + 1)], 'big.md'))
+  for (const act of [() => {}, screen.cancel, screen.cancel]) {
+    act()
+    assert.equal(screen.input.files.length, 0)
+    assert.match(screen.store.state.error, /1MB/)
+    assert.doesNotMatch(screen.store.html(), /선택한 파일/)
+  }
+  assert.equal(calls.length, 0)
+})
+
+test('파일 입력: 미리보기와 확정 처리 중에는 비활성이고 고른 파일은 입력에 남는다', async (t) => {
+  const screen = importScreen(t)
+  const pending = deferredFetch()
+  const picked = file()
+  const picking = screen.pick(picked)
+  assert.equal(screen.isDisabled(), true)
+  pending[0](200, previewOf('취소 주문'))
+  await picking
+  assert.equal(screen.isDisabled(), false)
+
+  const confirming = flow.confirmImport(7, screen.store.state, screen.dispatch, () => {})
+  assert.equal(screen.isDisabled(), true)
+  assert.equal(screen.input.files[0], picked)
+  pending[1](201, importResult)
+  await confirming
+  assert.equal(screen.isDisabled(), false)
 })

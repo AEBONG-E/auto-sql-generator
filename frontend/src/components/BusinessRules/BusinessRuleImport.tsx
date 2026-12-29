@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, type ChangeEvent, type RefObject } from 'react'
+import { useEffect, useReducer, useRef, type RefObject } from 'react'
 import * as rulesApi from '../../api/businessRules'
 import { RULE_TYPE_SPECS, formatValueItems, ruleTarget } from '../../lib/businessRule'
 import {
@@ -7,6 +7,8 @@ import {
   formatImportResult,
   formatImportSummary,
   importConfirmState,
+  restoreImportFileOnCancel,
+  takeImportFile,
 } from '../../lib/businessRuleImport'
 import {
   INITIAL_IMPORT_STATE,
@@ -169,14 +171,15 @@ function ResultPanel({
 
 export interface BusinessRuleImportBodyProps {
   templateUrl: string
-  fileName: string | null
+  /** 화면이 쓰는 파일. 안내 줄의 이름과 선택창 취소 뒤 입력의 파일이 모두 이 값을 따른다 */
+  file: File | null
   preview: BusinessRuleImportPreview | null
   result: BusinessRuleImportResult | null
   error: string | null
   busy: ImportBusy
   /** 확정이 끝나면 포커스를 받을 영역. 실패면 오류 메시지, 성공이면 결과 요약에 붙는다 */
   outcomeRef?: RefObject<HTMLDivElement | null>
-  onFileChange: (e: ChangeEvent<HTMLInputElement>) => void
+  onFileChange: (selected: File | null) => void
   onConfirm: () => void
   onClose: () => void
 }
@@ -184,7 +187,7 @@ export interface BusinessRuleImportBodyProps {
 /** 상태 없이 그리기만 하는 본문. 테스트에서 상태별 화면을 직접 그린다 */
 export function BusinessRuleImportBody({
   templateUrl,
-  fileName,
+  file,
   preview,
   result,
   error,
@@ -201,10 +204,15 @@ export function BusinessRuleImportBody({
         <div className="rule-import-file">
           <input
             type="file"
-            className={fileName ? 'rule-import-file-picked' : undefined}
             accept={IMPORT_FILE_ACCEPT}
             aria-label="Markdown 파일 선택"
-            onChange={onFileChange}
+            ref={(input) => (input ? restoreImportFileOnCancel(input, file) : undefined)}
+            // 입력값이 남아 있으면 같은 파일을 다시 골라도 change 가 나지 않으므로 선택창을 열기 직전에 비운다.
+            // Enter/Space 로 열 때도 click 이 난다. 취소하면 위 ref 가 원래 파일로 되돌린다
+            onClick={(e) => {
+              e.currentTarget.value = ''
+            }}
+            onChange={(e) => onFileChange(takeImportFile(e.currentTarget))}
             disabled={busy !== null}
           />
           <a className="rule-import-template" href={templateUrl} download>
@@ -213,7 +221,7 @@ export function BusinessRuleImportBody({
         </div>
         <div className="rule-form-hint">
           Markdown 파일(.md, .markdown), 1MB 이하. 고르면 미리보기를 보여 주고, 등록은 확인 후에 합니다
-          {fileName && <span className="rule-import-filename"> / 선택한 파일: {fileName}</span>}
+          {file && <span className="rule-import-filename"> / 선택한 파일: {file.name}</span>}
         </div>
 
         {busy === 'preview' && (
@@ -271,10 +279,7 @@ export function BusinessRuleImport({ projectId, onClose, onImported }: BusinessR
     wasConfirming.current = busy === 'confirm'
   }, [busy])
 
-  const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const selected = e.target.files?.[0] ?? null
-    // 입력값이 남아 있으면 같은 파일을 다시 골라도 change 가 나지 않는다. 고친 파일을 다시 확인할 수 있게 항상 비운다
-    e.target.value = ''
+  const onFileChange = (selected: File | null) => {
     void selectImportFile(projectId, selected, ++requestSeq.current, dispatch)
   }
 
@@ -284,7 +289,7 @@ export function BusinessRuleImport({ projectId, onClose, onImported }: BusinessR
     <Modal title="Markdown 가져오기" onClose={onClose} className="rule-import-dialog">
       <BusinessRuleImportBody
         templateUrl={rulesApi.businessRuleTemplateUrl(projectId)}
-        fileName={file?.name ?? null}
+        file={file}
         preview={preview}
         result={result}
         error={error}
