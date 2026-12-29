@@ -395,3 +395,55 @@ test('확정 결과: 성공 요약과 오류 메시지는 포커스를 받을 �
   assert.match(renderBody({ preview: preview(), result: importResult }), /rule-import-done" role="status" tabindex="-1"/)
   assert.match(renderBody({ preview: preview(), error: '거절' }), /role="alert" tabindex="-1">거절</)
 })
+
+test('파일 이름: 고른 파일이 있으면 안내 줄에 보여 주고 입력의 기본 문구를 가린다', () => {
+  const picked = renderBody({ fileName: 'rules.md' })
+  assert.match(picked, /선택한 파일: rules\.md</)
+  assert.match(picked, /<input[^>]*class="rule-import-file-picked"/)
+  const empty = renderBody({ fileName: null })
+  assert.doesNotMatch(empty, /선택한 파일/)
+  assert.doesNotMatch(empty, /rule-import-file-picked/)
+})
+
+test('상태 전환: 파일을 다시 고르면 이전 미리보기, 결과, 오류를 지우고 새로 확인한다', async () => {
+  for (const [status, body, filled] of [
+    [201, importResult, 'result'],
+    [400, { error: '이전 거절', preview: preview() }, 'error'],
+  ]) {
+    const store = await storeWithPreview('이전 용어')
+    mockFetch(status, body)
+    await flow.confirmImport(7, store.state, store.dispatch, () => {})
+    assert.ok(store.state.preview)
+    assert.ok(store.state[filled])
+
+    const pending = deferredFetch()
+    const selected = file()
+    const selecting = flow.selectImportFile(7, selected, 2, store.dispatch)
+    assert.deepEqual(store.state, { seq: 2, file: selected, preview: null, result: null, error: null, busy: 'preview' })
+    pending[0](200, previewOf('새 용어'))
+    await selecting
+    assert.match(store.html(), /새 용어/)
+  }
+})
+
+test('상태 전환: 등록에 성공하면 결과를 남기고 처리 중을 푼다', async () => {
+  const store = await storeWithPreview('취소 주문')
+  mockFetch(201, importResult)
+  await flow.confirmImport(7, store.state, store.dispatch, () => {})
+  assert.deepEqual(store.state.result, importResult)
+  assert.equal(store.state.busy, null)
+  // 처리 중이 풀려야 닫기 버튼과 파일 입력을 쓸 수 있다
+  assert.doesNotMatch(store.html(), / disabled=/)
+})
+
+test('확정 흐름: 오류/충돌이 있으면 allowPartial=true, 없으면 false 로 요청한다', async () => {
+  for (const [shown, expected] of [[preview(), 'true'], [previewOf('취소 주문'), 'false']]) {
+    const store = importStore()
+    mockFetch(200, shown)
+    await flow.selectImportFile(7, file(), 1, store.dispatch)
+    const calls = mockFetch(201, importResult)
+    await flow.confirmImport(7, store.state, store.dispatch, () => {})
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].init.body.get('allowPartial'), expected)
+  }
+})

@@ -233,6 +233,10 @@
   flex: 1;
   min-width: 0;
 }
+/* 입력값은 고를 때마다 비우므로 브라우저의 "선택된 파일 없음" 문구를 가린다. 파일 이름은 .rule-import-filename 이 보여 준다 */
+.rule-import-file input.rule-import-file-picked {
+  color: transparent;
+}
 .rule-import-template {
   font-size: 12px;
   white-space: nowrap;

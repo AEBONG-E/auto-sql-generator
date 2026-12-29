@@ -4,7 +4,6 @@ import { RULE_TYPE_SPECS, formatValueItems, ruleTarget } from '../../lib/busines
 import {
   IMPORT_ACTION_LABEL,
   IMPORT_FILE_ACCEPT,
-  checkImportFile,
   formatImportResult,
   formatImportSummary,
   importConfirmState,
@@ -202,6 +201,7 @@ export function BusinessRuleImportBody({
         <div className="rule-import-file">
           <input
             type="file"
+            className={fileName ? 'rule-import-file-picked' : undefined}
             accept={IMPORT_FILE_ACCEPT}
             aria-label="Markdown 파일 선택"
             onChange={onFileChange}
@@ -273,8 +273,8 @@ export function BusinessRuleImport({ projectId, onClose, onImported }: BusinessR
 
   const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0] ?? null
-    // 크기 초과로 거절한 파일은 입력을 비워 같은 파일을 다시 고를 수 있게 한다
-    if (selected && checkImportFile(selected)) e.target.value = ''
+    // 입력값이 남아 있으면 같은 파일을 다시 골라도 change 가 나지 않는다. 고친 파일을 다시 확인할 수 있게 항상 비운다
+    e.target.value = ''
     void selectImportFile(projectId, selected, ++requestSeq.current, dispatch)
   }
 
