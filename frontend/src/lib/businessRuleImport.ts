@@ -49,6 +49,18 @@ export function restoreImportFileOnCancel(input: HTMLInputElement, file: File | 
 }
 
 /**
+ * 끌어다 놓기는 click 을 거치지 않으므로 브라우저가 파일을 넣기 직전(drop)에 입력을 비운다.
+ * 파일이 아닌 것을 놓으면 건드리지 않고, 놓은 뒤에도 입력이 비어 있으면 취소와 같게 보아 화면이 쓰는 파일로 되돌린다.
+ */
+export function clearImportFileBeforeDrop(input: HTMLInputElement, dropped: DataTransfer): void {
+  if (input.disabled || dropped.files.length === 0) return
+  input.value = ''
+  setTimeout(() => {
+    if (!input.files?.length) input.dispatchEvent(new Event('cancel'))
+  })
+}
+
+/**
  * 미리보기와 확정 요청 본문. 미리보기는 allowPartial 을 보내지 않는다.
  * allowPartial 은 서버가 문자열 "true"/"false" 로 받는다.
  */

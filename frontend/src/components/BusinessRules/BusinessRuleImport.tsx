@@ -4,6 +4,7 @@ import { RULE_TYPE_SPECS, formatValueItems, ruleTarget } from '../../lib/busines
 import {
   IMPORT_ACTION_LABEL,
   IMPORT_FILE_ACCEPT,
+  clearImportFileBeforeDrop,
   formatImportResult,
   formatImportSummary,
   importConfirmState,
@@ -212,6 +213,7 @@ export function BusinessRuleImportBody({
             onClick={(e) => {
               e.currentTarget.value = ''
             }}
+            onDrop={(e) => clearImportFileBeforeDrop(e.currentTarget, e.dataTransfer)}
             onChange={(e) => onFileChange(takeImportFile(e.currentTarget))}
             disabled={busy !== null}
           />

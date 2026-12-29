@@ -449,6 +449,7 @@ test('확정 흐름: 오류/충돌이 있으면 allowPartial=true, 없으면 fal
 /** 브라우저 파일 입력 흉내. value 를 비우면 files 가 비고, 스크립트로 바꿀 때는 change 가 나지 않는다 */
 class FakeFileInput extends EventTarget {
   files = []
+  disabled = false
   cancelListeners = 0
   get value() {
     return this.files[0] ? `C:\\fakepath\\${this.files[0].name}` : ''
@@ -509,6 +510,7 @@ function importScreen(t) {
     const body = view.BusinessRuleImportBody(bodyProps({ file: selected, preview: shown, result, error, busy, onFileChange }))
     props = findElement(body, 'input').props
     detach = props.ref(input)
+    input.disabled = props.disabled
   }
   const dispatch = (action) => {
     store.dispatch(action)
@@ -531,6 +533,20 @@ function importScreen(t) {
       input.files = [picked]
       props.onChange({ currentTarget: input, target: input })
       await selecting
+    },
+    /** 끌어다 놓기는 click 없이 drop 만 난다. ignored 는 브라우저가 놓은 파일을 입력에 넣지 않는 경우다 */
+    async drop(files, { ignored = false } = {}) {
+      props.onDrop({ currentTarget: input, target: input, dataTransfer: { files } })
+      if (files.length > 0 && !ignored && !input.disabled) {
+        if (input.files[0]?.name === files[0].name) {
+          input.dispatchEvent(new Event('cancel', { bubbles: true }))
+        } else {
+          input.files = [files[0]]
+          props.onChange({ currentTarget: input, target: input })
+          await selecting
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5))
     },
     cancel() {
       click()
@@ -625,4 +641,60 @@ test('파일 입력: 미리보기와 확정 처리 중에는 비활성이고 고
   pending[1](201, importResult)
   await confirming
   assert.equal(screen.isDisabled(), false)
+})
+
+test('끌어다 놓기: 같은 파일을 다시 놓아도 미리보기를 다시 요청한다', async (t) => {
+  const screen = importScreen(t)
+  mockFetch(400, { error: '파일 오류' })
+  await screen.drop([file()])
+  assert.equal(screen.store.state.error, '파일 오류')
+
+  const calls = mockFetch(200, previewOf('고친 용어'))
+  const fixed = file()
+  await screen.drop([fixed])
+  assert.equal(calls.length, 1)
+  assert.equal(screen.input.files[0], fixed)
+  assert.match(screen.store.html(), /고친 용어/)
+})
+
+test('끌어다 놓기: 파일이 아니거나 브라우저가 파일을 넣지 않으면 화면과 입력이 그대로다', async (t) => {
+  const screen = importScreen(t)
+  await screen.drop([file()], { ignored: true })
+  assert.equal(screen.store.state, flow.INITIAL_IMPORT_STATE)
+
+  mockFetch(200, previewOf('이전 용어'))
+  const picked = file()
+  await screen.pick(picked)
+  const before = screen.store.state
+  const calls = mockFetch(200, previewOf('요청되면 안 됨'))
+
+  // 글자나 링크를 놓으면 한순간도 비우지 않는다
+  const dropping = screen.drop([])
+  assert.equal(screen.input.files[0], picked)
+  await dropping
+  await screen.drop([new File(['b'], 'other.md')], { ignored: true })
+  assert.equal(screen.input.files.length, 1)
+  assert.equal(screen.input.files[0], picked)
+  assert.equal(screen.store.state, before)
+  assert.equal(calls.length, 0)
+})
+
+test('끌어다 놓기: 크기 초과로 거절하면 이전 파일이 되살아나지 않고, 처리 중에는 입력을 비우지 않는다', async (t) => {
+  const screen = importScreen(t)
+  mockFetch(200, previewOf('이전 용어'))
+  await screen.pick(file())
+  await screen.drop([new File(['a'.repeat(1024 * 1024 + 1)], 'big.md')])
+  assert.match(screen.store.state.error, /1MB/)
+  assert.equal(screen.input.files.length, 0)
+  assert.equal(screen.store.state.file, null)
+
+  const pending = deferredFetch()
+  const picked = file()
+  const picking = screen.pick(picked)
+  const dropping = screen.drop([new File(['b'], 'other.md')])
+  assert.equal(screen.input.files[0], picked)
+  await dropping
+  pending[0](200, previewOf('취소 주문'))
+  await picking
+  assert.equal(screen.store.state.file, picked)
 })
