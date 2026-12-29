@@ -102,3 +102,8 @@ export async function importBusinessRules(
 export function businessRuleTemplateUrl(projectId: number): string {
   return `${base(projectId)}/import/template`
 }
+
+/** 등록된 규칙 전체를 담은 Markdown 파일 주소 (이슈 #36). <a href download> 로 내려받는다 */
+export function businessRuleExportUrl(projectId: number): string {
+  return `${base(projectId)}/export`
+}
