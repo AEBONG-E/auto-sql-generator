@@ -27,6 +27,10 @@
   width: 180px;
   padding: 6px 10px;
 }
+/* a 요소에 .btn 을 쓰므로 링크 기본 밑줄만 없앤다 */
+.business-rules-export {
+  text-decoration: none;
+}
 
 .business-rules-body {
   flex: 1;

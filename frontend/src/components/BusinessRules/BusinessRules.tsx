@@ -56,6 +56,16 @@ function RuleContent({ rule }: { rule: BusinessRule }) {
   )
 }
 
+/** 내보낼 규칙이 없으면 숨긴다. ruleCount 는 유형 필터와 무관한 프로젝트 전체 규칙 수다 */
+export function BusinessRuleExportLink({ projectId, ruleCount }: { projectId: number; ruleCount: number }) {
+  if (ruleCount === 0) return null
+  return (
+    <a className="btn btn-outline business-rules-export" href={rulesApi.businessRuleExportUrl(projectId)} download>
+      Markdown 내보내기
+    </a>
+  )
+}
+
 export function BusinessRules({ projectId, files }: BusinessRulesProps) {
   const { showToast } = useToast()
   const [rules, setRules] = useState<BusinessRule[]>([])
@@ -272,6 +282,7 @@ export function BusinessRules({ projectId, files }: BusinessRulesProps) {
         <button className="btn btn-outline" onClick={() => setImporting(true)} disabled={loading}>
           Markdown 가져오기
         </button>
+        <BusinessRuleExportLink projectId={projectId} ruleCount={rules.length} />
       </div>
 
       <div className="business-rules-body scroll-thin">{renderBody()}</div>
