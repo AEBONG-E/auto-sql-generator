@@ -93,6 +93,7 @@ SPRING_DATASOURCE_PASSWORD=<pass> \
 | GET | `/api/v1/projects/{id}/business-rules/import/template` | 양식 예시 내려받기 (`text/markdown`) |
 | POST | `/api/v1/projects/{id}/business-rules/import/preview` | 미리보기. multipart `file`. DB 는 바꾸지 않습니다 |
 | POST | `/api/v1/projects/{id}/business-rules/import` | 확정. multipart `file`, `allowPartial` (`true`/`false`, 기본 `false`) |
+| GET | `/api/v1/projects/{id}/business-rules/export` | 현재 규칙을 같은 양식으로 내보내기 (`text/markdown`, `business-rules-{id}.md`) |
 
 양식 요약 (예시 값은 가상 데이터입니다):
 
@@ -111,6 +112,7 @@ SPRING_DATASOURCE_PASSWORD=<pass> \
 - 검증: 화면 등록과 같은 형식 검증과 테이블/컬럼 존재 확인을 거칩니다. 오류는 행 번호와 함께 돌려주며, 절 하나에는 첫 오류를 담되, 닫히지 않은 코드 펜스/HTML 주석 오류는 따로 더하므로 한 절에 오류가 2건일 수 있습니다 (응답 최대 200건).
 - 같은 규칙: 유형별 식별 키(용어는 테이블 + 용어, 기본 조건은 테이블 + 조건식, 기간 기준/값 목록은 테이블 + 컬럼, 함께 쓰는 테이블은 두 테이블)가 기존 규칙과 같으면 내용이 같을 때 `SKIP_SAME`, 다를 때 `CONFLICT` 로 표시하고 등록하지 않습니다. 기존 규칙을 덮어쓰지 않습니다.
 - 확정: 미리보기와 같은 해석을 다시 합니다. 오류나 충돌이 있으면 `allowPartial=true` 일 때만 나머지를 등록하고, 아니면 400 과 미리보기 본문을 돌려줍니다. 등록은 한 트랜잭션입니다.
+- 내보내기: 내보낸 파일은 같은 양식이라 다시 가져올 수 있습니다. 예외는 다음과 같습니다. 양식으로 표현할 수 없는 값(콜론이 든 값 목록 코드, `=` 이 든 용어 값 코드, 전체를 백틱 한 쌍으로 감싼 값 등)이 있는 규칙은 절 대신 규칙 ID 를 적은 주석으로 남습니다. 식별 키가 같은 규칙이 여러 건이면 모두 내보내지만, 가져올 때 두 번째부터는 파일 안 중복 오류가 됩니다. 테이블/컬럼이 현재 메타데이터에 없는 규칙은 가져올 때 오류가 되고, 파일이 가져오기 크기 상한을 넘으면 거절됩니다. 규칙이 없으면 절 없이 안내 주석만 있는 파일입니다.
 - 화면: 업무 규칙 탭의 `Markdown 가져오기` 버튼에서 파일을 고르면 미리보기(처리 표, 오류 표)를 보여 주고, 확인 후 등록합니다. 오류나 충돌이 있으면 `오류/충돌 제외하고 n건 등록` 버튼이 `allowPartial=true` 로 보냅니다.
 
 ## 테스트

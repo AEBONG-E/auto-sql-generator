@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -79,6 +80,15 @@ public class BusinessRuleService {
     public BusinessRuleResponse get(Long projectId, Long ruleId) {
         projectService.getProject(projectId);
         return toResponse(findRule(projectId, ruleId), currentIndex(projectId));
+    }
+
+    /** 미삭제 규칙 전부를 가져오기 양식 Markdown(UTF-8)으로 돌려준다 (이슈 #36 D3). 등록 순서를 지킨다. */
+    @Transactional(readOnly = true)
+    public byte[] exportMarkdown(Long projectId) {
+        List<BusinessRuleResponse> rules = list(projectId, null, null);
+        BusinessRuleMarkdownWriter.WriteResult result = BusinessRuleMarkdownWriter.write(rules);
+        log.info("업무 규칙 내보내기: projectId={}, rules={}, omitted={}", projectId, rules.size(), result.omittedCount());
+        return result.markdown().getBytes(StandardCharsets.UTF_8);
     }
 
     @Transactional

@@ -36,17 +36,17 @@ public final class BusinessRuleMarkdownParser {
     private static final String FENCE = "```";
     private static final String COMMENT_OPEN = "<!--";
     private static final String COMMENT_CLOSE = "-->";
-    private static final String JOIN_ARROW = "->";
+    static final String JOIN_ARROW = "->";
 
-    private static final String KEY_TABLE = "테이블";
-    private static final String KEY_CONDITION = "조건";
-    private static final String KEY_VALUE = "값";
-    private static final String KEY_COLUMN = "컬럼";
-    private static final String KEY_ALIASES = "별칭";
-    private static final String KEY_JOIN = "조인";
-    private static final String KEY_AUTO_INCLUDE = "자동 포함";
-    private static final String KEY_DESCRIPTION = "설명";
-    private static final String KEY_ENABLED = "사용";
+    static final String KEY_TABLE = "테이블";
+    static final String KEY_CONDITION = "조건";
+    static final String KEY_VALUE = "값";
+    static final String KEY_COLUMN = "컬럼";
+    static final String KEY_ALIASES = "별칭";
+    static final String KEY_JOIN = "조인";
+    static final String KEY_AUTO_INCLUDE = "자동 포함";
+    static final String KEY_DESCRIPTION = "설명";
+    static final String KEY_ENABLED = "사용";
 
     private static final Map<String, BusinessRuleType> TYPE_ALIASES = Map.of(
             "용어", BusinessRuleType.TERM,
@@ -81,8 +81,9 @@ public final class BusinessRuleMarkdownParser {
      * 파서 결과. 두 목록 모두 파일에 나온 순서다.
      *
      * @param sectionCount "## " 로 시작한 절 수. 제목 오류(알 수 없는 유형 등)가 난 절도 센다.
-     *                     절마다 규칙 하나 또는 오류 하나가 되므로, 절 밖 오류를 빼면
-     *                     rules 수 + (절에 속한 오류 수) = sectionCount 이다 (QA R1)
+     *                     절마다 규칙 하나가 되거나 오류가 남으므로 rules 수 + (오류가 난 절 수) = sectionCount 이다
+     *                     (QA R1). 닫히지 않은 펜스/주석 오류는 그 절의 첫 오류에 더해지므로, 한 절의 오류는
+     *                     최대 2건이고 오류 수로 절 수를 셀 수 없다
      */
     public record ParseResult(List<ParsedRule> rules, List<ImportError> errors, int sectionCount) {
         public ParseResult {
@@ -463,7 +464,7 @@ public final class BusinessRuleMarkdownParser {
         return null;
     }
 
-    private static boolean isReservedKey(String key) {
+    static boolean isReservedKey(String key) {
         return KEY_DESCRIPTION.equals(key) || KEY_ENABLED.equals(key);
     }
 

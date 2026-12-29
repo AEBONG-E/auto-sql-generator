@@ -112,11 +112,21 @@ public class ProjectBusinessRuleController {
     /** 양식 예시 내려받기 (이슈 #36 D7). */
     @GetMapping("/import/template")
     public ResponseEntity<byte[]> importTemplate(@PathVariable Long projectId) {
-        byte[] body = businessRuleImportService.template(projectId);
+        return markdownAttachment(TEMPLATE_FILENAME, businessRuleImportService.template(projectId));
+    }
+
+    /** 현재 업무 규칙을 가져오기 양식 Markdown 으로 내려받기 (이슈 #36 D3). */
+    @GetMapping("/export")
+    public ResponseEntity<byte[]> exportRules(@PathVariable Long projectId) {
+        return markdownAttachment("business-rules-" + projectId + ".md",
+                businessRuleService.exportMarkdown(projectId));
+    }
+
+    private static ResponseEntity<byte[]> markdownAttachment(String filename, byte[] body) {
         return ResponseEntity.ok()
                 .contentType(TEXT_MARKDOWN)
                 .header(HttpHeaders.CONTENT_DISPOSITION,
-                        ContentDisposition.attachment().filename(TEMPLATE_FILENAME).build().toString())
+                        ContentDisposition.attachment().filename(filename).build().toString())
                 .body(body);
     }
 
