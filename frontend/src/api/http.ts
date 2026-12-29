@@ -8,7 +8,7 @@ export class ApiError extends Error {
   }
 }
 
-async function parseErrorMessage(res: Response): Promise<string> {
+export async function parseErrorMessage(res: Response): Promise<string> {
   try {
     const data = await res.clone().json()
     return data?.error || data?.message || `요청 실패 (${res.status})`

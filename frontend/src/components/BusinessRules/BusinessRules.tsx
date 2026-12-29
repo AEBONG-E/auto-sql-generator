@@ -12,10 +12,18 @@ import {
   targetStatusReason,
   toRuleRequest,
 } from '../../lib/businessRule'
-import type { BusinessRule, BusinessRuleRequest, BusinessRuleType, ProjectFile, TableInfo } from '../../types/api'
+import type {
+  BusinessRule,
+  BusinessRuleImportResult,
+  BusinessRuleRequest,
+  BusinessRuleType,
+  ProjectFile,
+  TableInfo,
+} from '../../types/api'
 import { Modal } from '../common/Modal'
 import { Spinner } from '../common/Spinner'
 import { BusinessRuleForm } from './BusinessRuleForm'
+import { BusinessRuleImport } from './BusinessRuleImport'
 import './business-rules.css'
 
 interface BusinessRulesProps {
@@ -57,6 +65,7 @@ export function BusinessRules({ projectId, files }: BusinessRulesProps) {
   const [form, setForm] = useState<FormState>(null)
   const [deleting, setDeleting] = useState<BusinessRule | null>(null)
   const [busyRuleId, setBusyRuleId] = useState<number | null>(null)
+  const [importing, setImporting] = useState(false)
 
   const loadRules = useCallback(async () => {
     try {
@@ -90,6 +99,16 @@ export function BusinessRules({ projectId, files }: BusinessRulesProps) {
   // Modal 은 onClose 가 바뀌면 포커스를 처음 입력으로 옮기므로 참조를 고정한다
   const closeForm = useCallback(() => setForm(null), [])
   const closeDelete = useCallback(() => setDeleting(null), [])
+  const closeImport = useCallback(() => setImporting(false), [])
+
+  // 가져오기 확정 후 결과는 모달에 남겨 두고 목록만 다시 읽는다
+  const onImported = useCallback(
+    (result: BusinessRuleImportResult) => {
+      showToast(`업무 규칙 ${result.created}건을 가져왔습니다`, 'success')
+      void loadRules()
+    },
+    [loadRules, showToast],
+  )
 
   const submitForm = async (request: BusinessRuleRequest) => {
     if (!form) return
@@ -250,6 +269,9 @@ export function BusinessRules({ projectId, files }: BusinessRulesProps) {
         <button className="btn btn-primary" onClick={() => setForm({ mode: 'create' })} disabled={loading}>
           + 규칙 등록
         </button>
+        <button className="btn btn-outline" onClick={() => setImporting(true)} disabled={loading}>
+          Markdown 가져오기
+        </button>
       </div>
 
       <div className="business-rules-body scroll-thin">{renderBody()}</div>
@@ -264,6 +286,8 @@ export function BusinessRules({ projectId, files }: BusinessRulesProps) {
           onSubmit={submitForm}
         />
       )}
+
+      {importing && <BusinessRuleImport projectId={projectId} onClose={closeImport} onImported={onImported} />}
 
       {deleting && (
         <Modal title="업무 규칙 삭제" onClose={closeDelete}>

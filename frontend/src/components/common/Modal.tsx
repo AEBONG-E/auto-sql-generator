@@ -14,16 +14,20 @@ export function Modal({ title, onClose, children, className }: ModalProps) {
 
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null
-    const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
-      'input, button, select, textarea, [tabindex]:not([tabindex="-1"])',
-    )
-    focusables?.[0]?.focus()
+    // 내용이 바뀌면(예: 가져오기 미리보기 뒤 등록 버튼) 대상이 달라지므로 Tab 마다 다시 찾는다.
+    // 비활성 요소는 포커스를 받지 못하므로 처음/마지막 판단에서 뺀다
+    const findFocusables = () =>
+      dialogRef.current?.querySelectorAll<HTMLElement>(
+        'input:not(:disabled), button:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      )
+    findFocusables()?.[0]?.focus()
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose()
         return
       }
+      const focusables = e.key === 'Tab' ? findFocusables() : undefined
       if (e.key === 'Tab' && focusables && focusables.length > 0) {
         const first = focusables[0]
         const last = focusables[focusables.length - 1]
